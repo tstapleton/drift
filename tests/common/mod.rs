@@ -94,6 +94,33 @@ impl Fixture {
         String::from_utf8(output.stdout).unwrap()
     }
 
+    /// Runs git in `dir` and reports whether it succeeded, for commands
+    /// expected to fail (such as a conflicting merge).
+    pub fn try_git(&self, dir: &Path, args: &[&str]) -> bool {
+        Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .envs(self.env())
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    }
+
+    /// A clone of `remote` outside the scan root, standing in for another
+    /// machine that pushes to the same remote.
+    pub fn other_machine(&self, remote: &Path, name: &str) -> PathBuf {
+        let dest = self.dir.path().join("scratch").join(name);
+        self.git(
+            self.dir.path(),
+            &["clone", "--quiet", path_str(remote), path_str(&dest)],
+        );
+        dest
+    }
+
     /// A bare "remote" with one commit on `main`.
     pub fn remote(&self, name: &str) -> PathBuf {
         self.remote_on(name, "main")

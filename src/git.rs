@@ -48,6 +48,47 @@ pub trait Git {
     ///
     /// Fails when git fails or prints output drift doesn't expect.
     fn default_branch(&self, repo: &Path, bare: bool) -> Result<Option<String>, GitError>;
+
+    /// The status of the worktree at `worktree`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when git fails or prints output drift doesn't expect.
+    fn status(&self, worktree: &Path) -> Result<StatusReport, GitError>;
+
+    /// Whether a merge or rebase is in progress in `worktree`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when git fails or prints output drift doesn't expect.
+    fn operation_in_progress(&self, worktree: &Path) -> Result<bool, GitError>;
+
+    /// The committer time of `HEAD`, in seconds since the Unix epoch.
+    ///
+    /// # Errors
+    ///
+    /// Fails when git fails (including when `HEAD` has no commits) or
+    /// prints output drift doesn't expect.
+    fn last_commit_time(&self, worktree: &Path) -> Result<i64, GitError>;
+
+    /// Commits reachable from `HEAD` but not from `base`, newest first.
+    /// `None` when `base` doesn't exist.
+    ///
+    /// # Errors
+    ///
+    /// Fails when git fails or prints output drift doesn't expect.
+    fn commits_ahead_of(
+        &self,
+        worktree: &Path,
+        base: &str,
+    ) -> Result<Option<Vec<Commit>>, GitError>;
+
+    /// How many stashes the repo at `repo` has.
+    ///
+    /// # Errors
+    ///
+    /// Fails when git fails or prints output drift doesn't expect.
+    fn stash_count(&self, repo: &Path) -> Result<usize, GitError>;
 }
 
 /// The answer to `git rev-parse --is-bare-repository --git-dir --git-common-dir`.
@@ -92,6 +133,34 @@ impl WorktreeEntry {
             prunable: None,
         }
     }
+}
+
+/// The parsed result of `git status --porcelain=v2 --branch -z`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StatusReport {
+    /// The `HEAD` commit. `None` on a branch with no commits yet.
+    pub oid: Option<String>,
+    /// The checked-out branch. `None` when `HEAD` is detached.
+    pub branch: Option<String>,
+    /// The configured upstream, such as `origin/main`.
+    pub upstream: Option<String>,
+    /// Commits ahead of and behind the upstream. `None` when there is no
+    /// upstream, or the upstream is configured but its ref is gone.
+    pub ahead_behind: Option<(u32, u32)>,
+    /// Tracked paths with staged or unstaged changes.
+    pub changed: usize,
+    /// Paths with unresolved merge conflicts.
+    pub unmerged: usize,
+    /// Untracked paths. A directory with nothing tracked in it shows once,
+    /// with a trailing `/`.
+    pub untracked: Vec<String>,
+}
+
+/// One commit, as listed under a worktree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Commit {
+    pub hash: String,
+    pub subject: String,
 }
 
 /// Something went wrong running git.
@@ -260,6 +329,80 @@ impl Git for GitCli {
             &origin.branches,
         ))
     }
+
+    fn status(&self, worktree: &Path) -> Result<StatusReport, GitError> {
+        let args = [
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "-z",
+            // Overrides a status.showUntrackedFiles=no in the user's config.
+            "--untracked-files=normal",
+        ];
+        let text = self.run(worktree, &args)?;
+        parse_status(&text).map_err(|reason| unexpected(worktree, &args, reason, text))
+    }
+
+    fn operation_in_progress(&self, worktree: &Path) -> Result<bool, GitError> {
+        let markers = ["MERGE_HEAD", "rebase-merge", "rebase-apply"];
+        let args = [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            markers[0],
+            "--git-path",
+            markers[1],
+            "--git-path",
+            markers[2],
+        ];
+        let text = self.run(worktree, &args)?;
+        let paths = parse_paths(&text, markers.len())
+            .map_err(|reason| unexpected(worktree, &args, reason, text))?;
+        Ok(paths.iter().any(|p| p.exists()))
+    }
+
+    fn last_commit_time(&self, worktree: &Path) -> Result<i64, GitError> {
+        let args = ["log", "-1", "--format=%ct", "HEAD"];
+        let text = self.run(worktree, &args)?;
+        parse_number(&text).map_err(|reason| unexpected(worktree, &args, reason, text))
+    }
+
+    fn commits_ahead_of(
+        &self,
+        worktree: &Path,
+        base: &str,
+    ) -> Result<Option<Vec<Commit>>, GitError> {
+        let base_commit = format!("{base}^{{commit}}");
+        let verify = ["rev-parse", "--verify", "--quiet", &base_commit];
+        let output = self.output(worktree, &verify)?;
+        match output.status.code() {
+            Some(0) => {}
+            // `--verify --quiet` exits 1 with no message when base is missing.
+            Some(1) => return Ok(None),
+            _ => return Err(failed(worktree, &verify, &output)),
+        }
+
+        let range = format!("{base}..HEAD");
+        let args = ["log", "-z", "--format=%H %s", &range, "--"];
+        let text = self.run(worktree, &args)?;
+        parse_commits(&text)
+            .map(Some)
+            .map_err(|reason| unexpected(worktree, &args, reason, text))
+    }
+
+    fn stash_count(&self, repo: &Path) -> Result<usize, GitError> {
+        let exists = ["reflog", "exists", "refs/stash"];
+        let output = self.output(repo, &exists)?;
+        match output.status.code() {
+            Some(0) => {}
+            Some(1) => return Ok(0),
+            _ => return Err(failed(repo, &exists, &output)),
+        }
+
+        let args = ["rev-list", "--walk-reflogs", "--count", "refs/stash", "--"];
+        let text = self.run(repo, &args)?;
+        parse_number(&text).map_err(|reason| unexpected(repo, &args, reason, text))
+    }
 }
 
 fn failed(dir: &Path, args: &[&str], output: &Output) -> GitError {
@@ -425,6 +568,136 @@ fn parse_symbolic_ref(text: &str) -> Result<String, String> {
         .filter(|b| !b.is_empty())
         .map(str::to_owned)
         .ok_or_else(|| "HEAD does not point into refs/heads/".to_owned())
+}
+
+/// Parses `git status --porcelain=v2 --branch -z`.
+///
+/// Every field ends with NUL. Header fields start with `# `; entry fields
+/// start with their type (`1`, `2`, `u`, `?`). A rename entry (`2`) is
+/// followed by one more field holding the original path.
+fn parse_status(text: &str) -> Result<StatusReport, String> {
+    let body = text
+        .strip_suffix('\0')
+        .ok_or("output does not end with NUL")?;
+    let mut report = StatusReport::default();
+    let mut saw_oid = false;
+    let mut saw_head = false;
+    let mut fields = body.split('\0');
+
+    while let Some(field) = fields.next() {
+        if let Some(header) = field.strip_prefix("# ") {
+            let (key, value) = header
+                .split_once(' ')
+                .ok_or_else(|| format!("header {header:?} has no value"))?;
+            match key {
+                "branch.oid" => {
+                    saw_oid = true;
+                    report.oid = (value != "(initial)").then(|| value.to_owned());
+                }
+                "branch.head" => {
+                    saw_head = true;
+                    report.branch = (value != "(detached)").then(|| value.to_owned());
+                }
+                "branch.upstream" => report.upstream = Some(value.to_owned()),
+                "branch.ab" => report.ahead_behind = Some(parse_ahead_behind(value)?),
+                _ => return Err(format!("unknown header {key:?}")),
+            }
+            continue;
+        }
+
+        let (kind, rest) = field
+            .split_once(' ')
+            .ok_or_else(|| format!("entry {field:?} has no fields"))?;
+        match kind {
+            "1" => {
+                entry_path(rest, 7)?;
+                report.changed += 1;
+            }
+            "2" => {
+                entry_path(rest, 8)?;
+                fields
+                    .next()
+                    .filter(|orig| !orig.is_empty())
+                    .ok_or("rename entry has no original path")?;
+                report.changed += 1;
+            }
+            "u" => {
+                entry_path(rest, 9)?;
+                report.unmerged += 1;
+            }
+            "?" => report.untracked.push(rest.to_owned()),
+            _ => return Err(format!("unknown entry type {kind:?}")),
+        }
+    }
+
+    if !saw_oid || !saw_head {
+        return Err("missing branch.oid or branch.head header".into());
+    }
+    Ok(report)
+}
+
+/// The path at the end of a status entry, after `fields` space-separated
+/// fields. The path itself may contain spaces.
+fn entry_path(rest: &str, fields: usize) -> Result<&str, String> {
+    rest.splitn(fields + 1, ' ')
+        .nth(fields)
+        .filter(|path| !path.is_empty())
+        .ok_or_else(|| format!("entry {rest:?} has fewer fields than expected"))
+}
+
+/// Parses the value of `# branch.ab`: `+<ahead> -<behind>`.
+fn parse_ahead_behind(value: &str) -> Result<(u32, u32), String> {
+    let bad = || format!("branch.ab {value:?} is not +<ahead> -<behind>");
+    let (ahead, behind) = value.split_once(' ').ok_or_else(bad)?;
+    let ahead = ahead.strip_prefix('+').ok_or_else(bad)?;
+    let behind = behind.strip_prefix('-').ok_or_else(bad)?;
+    Ok((
+        ahead.parse().map_err(|_| bad())?,
+        behind.parse().map_err(|_| bad())?,
+    ))
+}
+
+/// Parses `git log -z --format=%H %s`: NUL-separated `<hash> <subject>`.
+fn parse_commits(text: &str) -> Result<Vec<Commit>, String> {
+    text.split('\0')
+        .filter(|record| !record.is_empty())
+        .map(|record| {
+            let (hash, subject) = record
+                .split_once(' ')
+                .ok_or_else(|| format!("commit {record:?} has no subject separator"))?;
+            let is_hash =
+                matches!(hash.len(), 40 | 64) && hash.bytes().all(|b| b.is_ascii_hexdigit());
+            if !is_hash {
+                return Err(format!("{hash:?} is not a commit hash"));
+            }
+            Ok(Commit {
+                hash: hash.to_owned(),
+                subject: subject.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Parses a single number on one line, as `--count` and `%ct` print.
+fn parse_number<T: std::str::FromStr>(text: &str) -> Result<T, String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let [line] = lines.as_slice() else {
+        return Err(format!("expected 1 line, got {}", lines.len()));
+    };
+    line.parse()
+        .map_err(|_| format!("{line:?} is not a valid number"))
+}
+
+/// Parses one absolute path per line, as `rev-parse --git-path` prints.
+fn parse_paths(text: &str, expected: usize) -> Result<Vec<PathBuf>, String> {
+    let paths: Vec<PathBuf> = text.lines().map(PathBuf::from).collect();
+    if paths.len() != expected {
+        return Err(format!("expected {expected} lines, got {}", paths.len()));
+    }
+    if let Some(relative) = paths.iter().find(|p| !p.is_absolute()) {
+        return Err(format!("{} is not an absolute path", relative.display()));
+    }
+    Ok(paths)
 }
 
 /// The default branch, from the checks in the order `SPEC.md` gives.
@@ -621,6 +894,156 @@ mod tests {
             Some("master".into())
         );
         assert_eq!(pick_default_branch(None, None, &[]), None);
+    }
+
+    const OID: &str = "aebc8d06a6ca9bee4fa3b31430c42d5c59c4fe64";
+
+    fn status_text(fields: &[&str]) -> String {
+        fields.iter().fold(String::new(), |mut text, field| {
+            text.push_str(field);
+            text.push('\0');
+            text
+        })
+    }
+
+    #[test]
+    fn parse_status_reads_a_clean_tracking_branch() {
+        let text = status_text(&[
+            &format!("# branch.oid {OID}"),
+            "# branch.head main",
+            "# branch.upstream origin/main",
+            "# branch.ab +2 -3",
+        ]);
+        assert_eq!(
+            parse_status(&text),
+            Ok(StatusReport {
+                oid: Some(OID.into()),
+                branch: Some("main".into()),
+                upstream: Some("origin/main".into()),
+                ahead_behind: Some((2, 3)),
+                changed: 0,
+                unmerged: 0,
+                untracked: vec![],
+            })
+        );
+    }
+
+    #[test]
+    fn parse_status_reads_initial_detached_and_gone_upstream() {
+        let initial = parse_status(&status_text(&[
+            "# branch.oid (initial)",
+            "# branch.head main",
+        ]))
+        .unwrap();
+        assert_eq!(initial.oid, None);
+        assert_eq!(initial.branch.as_deref(), Some("main"));
+        assert_eq!(initial.upstream, None);
+
+        let detached = parse_status(&status_text(&[
+            &format!("# branch.oid {OID}"),
+            "# branch.head (detached)",
+        ]))
+        .unwrap();
+        assert_eq!(detached.branch, None);
+
+        // Upstream configured but its ref is gone: no branch.ab line.
+        let gone = parse_status(&status_text(&[
+            &format!("# branch.oid {OID}"),
+            "# branch.head feat",
+            "# branch.upstream origin/feat",
+        ]))
+        .unwrap();
+        assert_eq!(gone.upstream.as_deref(), Some("origin/feat"));
+        assert_eq!(gone.ahead_behind, None);
+    }
+
+    #[test]
+    fn parse_status_counts_changes_and_lists_untracked() {
+        let h = "78981922613b2afb6025042ff6bd878ac1994e85";
+        let text = status_text(&[
+            &format!("# branch.oid {OID}"),
+            "# branch.head main",
+            &format!("1 .M N... 100644 100644 100644 {h} {h} a file"),
+            &format!("2 R. N... 100644 100644 100644 {h} {h} R100 new name"),
+            "old name",
+            &format!("u UU N... 100644 100644 100644 100644 {h} {h} {h} conflicted"),
+            "? d/",
+            "? new file",
+            "? ré sumé.md",
+        ]);
+        let report = parse_status(&text).unwrap();
+        assert_eq!(report.changed, 2);
+        assert_eq!(report.unmerged, 1);
+        assert_eq!(report.untracked, ["d/", "new file", "ré sumé.md"]);
+    }
+
+    #[test]
+    fn parse_status_rejects_unknown_or_malformed_output() {
+        let head = format!("# branch.oid {OID}\0# branch.head main\0");
+        let bad = [
+            // Unknown header and entry types.
+            format!("{head}# stash 2\0"),
+            format!("{head}! ignored\0"),
+            format!("{head}x what\0"),
+            // Rename without its original path.
+            format!("{head}2 R. N... 100644 100644 100644 a b R100 new\0"),
+            // Ordinary entry with too few fields.
+            format!("{head}1 .M N... a\0"),
+            // Bad ahead/behind.
+            format!("{head}# branch.upstream origin/main\0# branch.ab 2 3\0"),
+            format!("{head}# branch.upstream origin/main\0# branch.ab +x -3\0"),
+            // Missing branch headers.
+            "? a\0".to_owned(),
+            // Not NUL-terminated.
+            format!("# branch.oid {OID}\n# branch.head main\n"),
+        ];
+        for text in bad {
+            assert!(parse_status(&text).is_err(), "accepted {text:?}");
+        }
+    }
+
+    #[test]
+    fn parse_commits_reads_hash_and_subject() {
+        let text = format!("{OID} fix the thing\0{OID} \0{OID} add ré sumé\0");
+        assert_eq!(
+            parse_commits(&text),
+            Ok(vec![
+                Commit {
+                    hash: OID.into(),
+                    subject: "fix the thing".into()
+                },
+                Commit {
+                    hash: OID.into(),
+                    subject: String::new()
+                },
+                Commit {
+                    hash: OID.into(),
+                    subject: "add ré sumé".into()
+                },
+            ])
+        );
+        assert_eq!(parse_commits(""), Ok(vec![]));
+        assert!(parse_commits("nohash\0").is_err());
+        assert!(parse_commits("short subject\0").is_err());
+    }
+
+    #[test]
+    fn parse_number_reads_one_line() {
+        assert_eq!(parse_number::<i64>("1732550400\n"), Ok(1_732_550_400));
+        assert_eq!(parse_number::<usize>("2\n"), Ok(2));
+        assert!(parse_number::<usize>("").is_err());
+        assert!(parse_number::<usize>("2\n3\n").is_err());
+        assert!(parse_number::<usize>("-1\n").is_err());
+    }
+
+    #[test]
+    fn parse_paths_reads_absolute_lines() {
+        assert_eq!(
+            parse_paths("/a/MERGE_HEAD\n/a/rebase merge\n", 2),
+            Ok(vec!["/a/MERGE_HEAD".into(), "/a/rebase merge".into()])
+        );
+        assert!(parse_paths("/a\n", 2).is_err());
+        assert!(parse_paths("/a\nrelative\n", 2).is_err());
     }
 
     #[test]
