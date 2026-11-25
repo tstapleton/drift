@@ -3,7 +3,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::git::{Git, GitError, RepoProbe, WorktreeEntry};
+use crate::git::{DefaultBranch, Git, GitError, RepoProbe, WorktreeEntry};
 
 /// How a repo is laid out on disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,7 +22,7 @@ pub struct Repo {
     /// `<root>/<owner>/<repo>` as found on disk.
     pub path: PathBuf,
     pub kind: RepoKind,
-    pub default_branch: Option<String>,
+    pub default_branch: Option<DefaultBranch>,
     /// Working directories only; a bare repo's own entry is left out. The
     /// main worktree of a clone comes first, the rest are sorted by path.
     pub worktrees: Vec<WorktreeEntry>,

@@ -47,7 +47,7 @@ pub trait Git {
     /// # Errors
     ///
     /// Fails when git fails or prints output drift doesn't expect.
-    fn default_branch(&self, repo: &Path, bare: bool) -> Result<Option<String>, GitError>;
+    fn default_branch(&self, repo: &Path, bare: bool) -> Result<Option<DefaultBranch>, GitError>;
 
     /// The status of the worktree at `worktree`.
     ///
@@ -72,16 +72,14 @@ pub trait Git {
     fn last_commit_time(&self, worktree: &Path) -> Result<i64, GitError>;
 
     /// Commits reachable from `HEAD` but not from `base`, newest first.
-    /// `None` when `base` doesn't exist.
+    /// `base` must exist; callers only pass `@{upstream}` when git has
+    /// reported it, or `origin/<default>` when discovery saw it.
     ///
     /// # Errors
     ///
-    /// Fails when git fails or prints output drift doesn't expect.
-    fn commits_ahead_of(
-        &self,
-        worktree: &Path,
-        base: &str,
-    ) -> Result<Option<Vec<Commit>>, GitError>;
+    /// Fails when git fails (including when `base` doesn't exist) or prints
+    /// output drift doesn't expect.
+    fn commits_since(&self, worktree: &Path, base: &str) -> Result<Vec<Commit>, GitError>;
 
     /// How many stashes the repo at `repo` has.
     ///
@@ -154,6 +152,14 @@ pub struct StatusReport {
     /// Untracked paths. A directory with nothing tracked in it shows once,
     /// with a trailing `/`.
     pub untracked: Vec<String>,
+}
+
+/// A repo's default branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefaultBranch {
+    pub name: String,
+    /// `origin/<name>` exists, so commits can be counted against it.
+    pub on_origin: bool,
 }
 
 /// One commit, as listed under a worktree.
@@ -305,13 +311,11 @@ impl Git for GitCli {
         parse_worktrees(&text).map_err(|reason| unexpected(repo, &args, reason, text))
     }
 
-    fn default_branch(&self, repo: &Path, bare: bool) -> Result<Option<String>, GitError> {
+    fn default_branch(&self, repo: &Path, bare: bool) -> Result<Option<DefaultBranch>, GitError> {
         let args = [
             "for-each-ref",
             "--format=%(refname)%00%(symref)",
-            "refs/remotes/origin/HEAD",
-            "refs/remotes/origin/main",
-            "refs/remotes/origin/master",
+            "refs/remotes/origin/",
         ];
         let text = self.run(repo, &args)?;
         let origin =
@@ -367,27 +371,11 @@ impl Git for GitCli {
         parse_number(&text).map_err(|reason| unexpected(worktree, &args, reason, text))
     }
 
-    fn commits_ahead_of(
-        &self,
-        worktree: &Path,
-        base: &str,
-    ) -> Result<Option<Vec<Commit>>, GitError> {
-        let base_commit = format!("{base}^{{commit}}");
-        let verify = ["rev-parse", "--verify", "--quiet", &base_commit];
-        let output = self.output(worktree, &verify)?;
-        match output.status.code() {
-            Some(0) => {}
-            // `--verify --quiet` exits 1 with no message when base is missing.
-            Some(1) => return Ok(None),
-            _ => return Err(failed(worktree, &verify, &output)),
-        }
-
+    fn commits_since(&self, worktree: &Path, base: &str) -> Result<Vec<Commit>, GitError> {
         let range = format!("{base}..HEAD");
         let args = ["log", "-z", "--format=%H %s", &range, "--"];
         let text = self.run(worktree, &args)?;
-        parse_commits(&text)
-            .map(Some)
-            .map_err(|reason| unexpected(worktree, &args, reason, text))
+        parse_commits(&text).map_err(|reason| unexpected(worktree, &args, reason, text))
     }
 
     fn stash_count(&self, repo: &Path) -> Result<usize, GitError> {
@@ -533,29 +521,30 @@ fn parse_worktrees(text: &str) -> Result<Vec<WorktreeEntry>, String> {
 struct OriginRefs {
     /// The branch `origin/HEAD` points to.
     head: Option<String>,
-    /// Which of `main` and `master` exist on `origin`, in that order.
+    /// Every branch on `origin`, in `for-each-ref` order.
     branches: Vec<String>,
 }
 
-/// Parses `for-each-ref --format=%(refname)%00%(symref)` for
-/// `origin/HEAD`, `origin/main` and `origin/master`.
+/// Parses `for-each-ref --format=%(refname)%00%(symref) refs/remotes/origin/`.
 fn parse_origin_refs(text: &str) -> Result<OriginRefs, String> {
+    const PREFIX: &str = "refs/remotes/origin/";
     let mut refs = OriginRefs::default();
     for line in text.lines() {
         let (name, symref) = line
             .split_once('\0')
             .ok_or_else(|| format!("line {line:?} has no NUL separator"))?;
-        match name {
-            "refs/remotes/origin/HEAD" => {
-                let branch = symref
-                    .strip_prefix("refs/remotes/origin/")
-                    .filter(|b| !b.is_empty())
-                    .ok_or_else(|| format!("origin/HEAD points to {symref:?}"))?;
-                refs.head = Some(branch.to_owned());
-            }
-            "refs/remotes/origin/main" => refs.branches.push("main".to_owned()),
-            "refs/remotes/origin/master" => refs.branches.push("master".to_owned()),
-            _ => return Err(format!("unexpected ref {name:?}")),
+        let branch = name
+            .strip_prefix(PREFIX)
+            .filter(|b| !b.is_empty())
+            .ok_or_else(|| format!("unexpected ref {name:?}"))?;
+        if branch == "HEAD" {
+            let target = symref
+                .strip_prefix(PREFIX)
+                .filter(|b| !b.is_empty())
+                .ok_or_else(|| format!("origin/HEAD points to {symref:?}"))?;
+            refs.head = Some(target.to_owned());
+        } else {
+            refs.branches.push(branch.to_owned());
         }
     }
     Ok(refs)
@@ -701,15 +690,26 @@ fn parse_paths(text: &str, expected: usize) -> Result<Vec<PathBuf>, String> {
 }
 
 /// The default branch, from the checks in the order `SPEC.md` gives.
+/// `origin_head` and `origin_branches` must only name refs that exist,
+/// which `for-each-ref` guarantees (it skips a dangling `origin/HEAD`).
 fn pick_default_branch(
     origin_head: Option<&str>,
     bare_head: Option<&str>,
     origin_branches: &[String],
-) -> Option<String> {
-    origin_head
-        .or(bare_head)
-        .map(str::to_owned)
-        .or_else(|| origin_branches.first().cloned())
+) -> Option<DefaultBranch> {
+    let on_origin = |name: &str| origin_branches.iter().any(|b| b == name);
+    let (name, on_origin) = if let Some(head) = origin_head {
+        (head, true)
+    } else if let Some(head) = bare_head {
+        (head, on_origin(head))
+    } else {
+        let name = ["main", "master"].into_iter().find(|n| on_origin(n))?;
+        (name, true)
+    };
+    Some(DefaultBranch {
+        name: name.to_owned(),
+        on_origin,
+    })
 }
 
 #[cfg(test)]
@@ -833,13 +833,14 @@ mod tests {
     #[test]
     fn parse_origin_refs_reads_head_and_branches() {
         let text = "refs/remotes/origin/HEAD\0refs/remotes/origin/trunk\n\
+                    refs/remotes/origin/feature/x\0\n\
                     refs/remotes/origin/main\0\n\
-                    refs/remotes/origin/master\0\n";
+                    refs/remotes/origin/trunk\0\n";
         assert_eq!(
             parse_origin_refs(text),
             Ok(OriginRefs {
                 head: Some("trunk".into()),
-                branches: vec!["main".into(), "master".into()],
+                branches: vec!["feature/x".into(), "main".into(), "trunk".into()],
             })
         );
         assert_eq!(parse_origin_refs(""), Ok(OriginRefs::default()));
@@ -856,7 +857,8 @@ mod tests {
     fn parse_origin_refs_rejects_unexpected_refs() {
         assert!(parse_origin_refs("refs/remotes/origin/HEAD\0refs/heads/main\n").is_err());
         assert!(parse_origin_refs("refs/remotes/origin/HEAD\0\n").is_err());
-        assert!(parse_origin_refs("refs/remotes/origin/other\0\n").is_err());
+        assert!(parse_origin_refs("refs/remotes/upstream/main\0\n").is_err());
+        assert!(parse_origin_refs("refs/remotes/origin/\0\n").is_err());
         assert!(parse_origin_refs("refs/remotes/origin/main\n").is_err());
     }
 
@@ -871,12 +873,19 @@ mod tests {
         assert!(parse_symbolic_ref("").is_err());
     }
 
+    fn branch(name: &str, on_origin: bool) -> DefaultBranch {
+        DefaultBranch {
+            name: name.into(),
+            on_origin,
+        }
+    }
+
     #[test]
-    fn default_branch_prefers_origin_head() {
+    fn default_branch_prefers_origin_head_which_is_on_origin() {
         let both = ["main".to_owned(), "master".to_owned()];
         assert_eq!(
             pick_default_branch(Some("trunk"), Some("dev"), &both),
-            Some("trunk".into())
+            Some(branch("trunk", true))
         );
     }
 
@@ -886,14 +895,42 @@ mod tests {
         let master = ["master".to_owned()];
         assert_eq!(
             pick_default_branch(None, Some("dev"), &both),
-            Some("dev".into())
+            Some(branch("dev", false))
         );
-        assert_eq!(pick_default_branch(None, None, &both), Some("main".into()));
+        assert_eq!(
+            pick_default_branch(None, None, &both),
+            Some(branch("main", true))
+        );
         assert_eq!(
             pick_default_branch(None, None, &master),
-            Some("master".into())
+            Some(branch("master", true))
         );
         assert_eq!(pick_default_branch(None, None, &[]), None);
+    }
+
+    #[test]
+    fn default_branch_from_bare_head_is_on_origin_when_listed() {
+        let branches = ["feature".to_owned(), "trunk".to_owned()];
+        assert_eq!(
+            pick_default_branch(None, Some("trunk"), &branches),
+            Some(branch("trunk", true))
+        );
+    }
+
+    #[test]
+    fn default_branch_main_wins_over_master_whatever_the_listing_order() {
+        let branches = ["a".to_owned(), "main".to_owned(), "master".to_owned()];
+        assert_eq!(
+            pick_default_branch(None, None, &branches),
+            Some(branch("main", true))
+        );
+        let branches = ["a".to_owned(), "master".to_owned()];
+        assert_eq!(
+            pick_default_branch(None, None, &branches),
+            Some(branch("master", true))
+        );
+        let branches = ["a".to_owned()];
+        assert_eq!(pick_default_branch(None, None, &branches), None);
     }
 
     const OID: &str = "aebc8d06a6ca9bee4fa3b31430c42d5c59c4fe64";

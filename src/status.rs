@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use crate::discovery::{Repo, RepoKind};
-use crate::git::{Commit, Git, GitError, StatusReport, WorktreeEntry};
+use crate::git::{Commit, DefaultBranch, Git, GitError, StatusReport, WorktreeEntry};
 
 /// A worktree state from `SPEC.md`. The order is the priority order: when a
 /// worktree has several states, the first one sets its color.
@@ -62,7 +62,7 @@ pub struct RepoReport {
     pub name: String,
     pub path: PathBuf,
     pub kind: RepoKind,
-    pub default_branch: Option<String>,
+    pub default_branch: Option<DefaultBranch>,
     pub stash_count: usize,
     pub worktrees: Vec<WorktreeReport>,
 }
@@ -86,7 +86,7 @@ pub fn repo_status(git: &impl Git, repo: Repo) -> Result<RepoReport, GitError> {
     let stash_count = git.stash_count(&path)?;
     let worktrees = worktrees
         .into_iter()
-        .map(|entry| worktree_report(git, entry, default_branch.as_deref()))
+        .map(|entry| worktree_report(git, entry, default_branch.as_ref()))
         .collect::<Result<Vec<_>, _>>()?;
 
     Ok(RepoReport {
@@ -103,7 +103,7 @@ pub fn repo_status(git: &impl Git, repo: Repo) -> Result<RepoReport, GitError> {
 fn worktree_report(
     git: &impl Git,
     entry: WorktreeEntry,
-    default_branch: Option<&str>,
+    default_branch: Option<&DefaultBranch>,
 ) -> Result<WorktreeReport, GitError> {
     let status = if entry.prunable.is_some() {
         None
@@ -120,7 +120,7 @@ fn worktree_report(
 fn worktree_status(
     git: &impl Git,
     entry: &WorktreeEntry,
-    default_branch: Option<&str>,
+    default_branch: Option<&DefaultBranch>,
 ) -> Result<WorktreeStatus, GitError> {
     let path = &entry.path;
     let report = git.status(path)?;
@@ -144,24 +144,26 @@ fn worktree_status(
 
 /// Commits that exist only here: ahead of the upstream when it exists,
 /// otherwise ahead of `origin/<default branch>`. Empty when there is
-/// nothing to compare against.
+/// nothing to compare against. Only asks git for the list when the base is
+/// known to exist, so no extra call is needed to check it.
 fn unpushed_commits(
     git: &impl Git,
     entry: &WorktreeEntry,
     report: &StatusReport,
-    default_branch: Option<&str>,
+    default_branch: Option<&DefaultBranch>,
 ) -> Result<Vec<Commit>, GitError> {
     if report.oid.is_none() {
         return Ok(Vec::new());
     }
     let base = match (report.ahead_behind, default_branch) {
+        // Up to date with the upstream, or nothing to compare against.
         (Some((0, _)), _) | (None, None) => return Ok(Vec::new()),
+        (None, Some(default)) if !default.on_origin => return Ok(Vec::new()),
+        // git reported ahead/behind, so the upstream exists.
         (Some(_), _) => "@{upstream}".to_owned(),
-        (None, Some(default)) => format!("refs/remotes/origin/{default}"),
+        (None, Some(default)) => format!("refs/remotes/origin/{}", default.name),
     };
-    Ok(git
-        .commits_ahead_of(&entry.path, &base)?
-        .unwrap_or_default())
+    git.commits_since(&entry.path, &base)
 }
 
 /// The states of a worktree, sorted by priority.

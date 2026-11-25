@@ -244,6 +244,11 @@ impl Fixture {
     /// A new worktree `<bare>/<name>` on a new branch `<name>` started from
     /// `origin/main`, with no upstream.
     pub fn add_worktree(&self, bare: &Path, name: &str) -> PathBuf {
+        self.add_worktree_from(bare, name, "origin/main")
+    }
+
+    /// Like [`Fixture::add_worktree`], starting from `start` instead.
+    pub fn add_worktree_from(&self, bare: &Path, name: &str, start: &str) -> PathBuf {
         self.git(
             bare,
             &[
@@ -254,7 +259,7 @@ impl Fixture {
                 "-b",
                 name,
                 name,
-                "origin/main",
+                start,
             ],
         );
         bare.join(name)

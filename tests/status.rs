@@ -309,3 +309,21 @@ fn several_states_at_once() {
         ]
     );
 }
+
+#[test]
+fn no_upstream_and_default_branch_not_on_origin_lists_nothing_unpushed() {
+    let fx = Fixture::new();
+    let repo = fx.bare_flat(&fx.remote_on("r", "trunk"), "o", "r");
+    // The default branch comes from the bare repo's HEAD and has no
+    // origin counterpart, so there is nothing to count against.
+    fx.git(&repo, &["remote", "set-head", "origin", "--delete"]);
+    fx.git(&repo, &["branch", "--quiet", "local-only", "trunk"]);
+    fx.git(&repo, &["symbolic-ref", "HEAD", "refs/heads/local-only"]);
+    let zed = fx.add_worktree_from(&repo, "zed", "origin/trunk");
+    fx.commit(&zed, "z.txt", "z", "zed work");
+
+    let s = status(&fx, &zed);
+
+    assert_eq!(s.states, [State::NoUpstream]);
+    assert_eq!(subjects(&s), Vec::<&str>::new());
+}

@@ -118,7 +118,12 @@ fn default_branch_for_each_layout() {
 
     let defaults: Vec<(String, Option<&str>)> = repos
         .iter()
-        .map(|r| (r.name.clone(), r.default_branch.as_deref()))
+        .map(|r| {
+            (
+                r.name.clone(),
+                r.default_branch.as_ref().map(|d| d.name.as_str()),
+            )
+        })
         .collect();
     assert_eq!(
         defaults,

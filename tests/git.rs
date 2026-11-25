@@ -5,7 +5,7 @@ mod common;
 use std::path::Path;
 
 use common::Fixture;
-use drift::git::{Git, GitError};
+use drift::git::{DefaultBranch, Git, GitError};
 
 fn canonical(path: &Path) -> std::path::PathBuf {
     std::fs::canonicalize(path).unwrap()
@@ -102,6 +102,13 @@ fn worktrees_of_a_bare_repo() {
     assert!(worktrees[1].head.as_ref().is_some_and(|h| h.len() == 40));
 }
 
+fn default(name: &str, on_origin: bool) -> DefaultBranch {
+    DefaultBranch {
+        name: name.into(),
+        on_origin,
+    }
+}
+
 #[test]
 fn default_branch_comes_from_origin_head() {
     let fx = Fixture::new();
@@ -109,11 +116,8 @@ fn default_branch_comes_from_origin_head() {
     let clone = fx.clone(&remote, "work", "svc");
 
     assert_eq!(
-        fx.git_cli()
-            .default_branch(&clone, false)
-            .unwrap()
-            .as_deref(),
-        Some("trunk")
+        fx.git_cli().default_branch(&clone, false).unwrap(),
+        Some(default("trunk", true))
     );
 }
 
@@ -131,8 +135,23 @@ fn default_branch_of_flat_bare_repo_comes_from_its_head() {
     );
 
     assert_eq!(
-        fx.git_cli().default_branch(&repo, true).unwrap().as_deref(),
-        Some("trunk")
+        fx.git_cli().default_branch(&repo, true).unwrap(),
+        Some(default("trunk", true))
+    );
+}
+
+#[test]
+fn default_branch_from_bare_head_that_is_not_on_origin() {
+    let fx = Fixture::new();
+    let remote = fx.remote_on("svc", "trunk");
+    let repo = fx.bare_flat(&remote, "work", "svc");
+    fx.git(&repo, &["remote", "set-head", "origin", "--delete"]);
+    fx.git(&repo, &["branch", "--quiet", "local-only", "trunk"]);
+    fx.git(&repo, &["symbolic-ref", "HEAD", "refs/heads/local-only"]);
+
+    assert_eq!(
+        fx.git_cli().default_branch(&repo, true).unwrap(),
+        Some(default("local-only", false))
     );
 }
 
@@ -149,8 +168,8 @@ fn default_branch_falls_back_to_origin_main_then_unknown() {
 
     let git = fx.git_cli();
     assert_eq!(
-        git.default_branch(&with_main, false).unwrap().as_deref(),
-        Some("main")
+        git.default_branch(&with_main, false).unwrap(),
+        Some(default("main", true))
     );
     assert_eq!(git.default_branch(&with_trunk, false).unwrap(), None);
 }
