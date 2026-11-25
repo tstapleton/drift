@@ -3,4 +3,5 @@
 //! The binary in `main.rs` is a thin wrapper; the logic lives here so
 //! integration tests can call it directly.
 
+pub mod discovery;
 pub mod git;

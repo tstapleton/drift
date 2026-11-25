@@ -96,13 +96,22 @@ impl Fixture {
 
     /// A bare "remote" with one commit on `main`.
     pub fn remote(&self, name: &str) -> PathBuf {
+        self.remote_on(name, "main")
+    }
+
+    /// A bare "remote" with one commit on `branch`, which is its default
+    /// branch (what a clone's `origin/HEAD` points to).
+    pub fn remote_on(&self, name: &str, branch: &str) -> PathBuf {
         let remote = self.dir.path().join("remotes").join(format!("{name}.git"));
-        self.git(self.dir.path(), &["init", "--bare", path_str(&remote)]);
+        self.git(
+            self.dir.path(),
+            &["init", "--bare", "-b", branch, path_str(&remote)],
+        );
 
         let seed = self.dir.path().join("scratch").join(format!("seed-{name}"));
-        self.git(self.dir.path(), &["init", path_str(&seed)]);
+        self.git(self.dir.path(), &["init", "-b", branch, path_str(&seed)]);
         self.commit(&seed, "README.md", "seed\n", "initial commit");
-        self.git(&seed, &["push", path_str(&remote), "main"]);
+        self.git(&seed, &["push", path_str(&remote), branch]);
         remote
     }
 
@@ -111,35 +120,96 @@ impl Fixture {
         let dest = self.repo_path(owner, repo);
         self.git(
             self.dir.path(),
-            &["clone", path_str(remote), path_str(&dest)],
+            &["clone", "--quiet", path_str(remote), path_str(&dest)],
         );
         dest
     }
 
-    /// A bare clone of `remote` at `root/<owner>/<repo>`, set up the way a
-    /// bare-repo-with-worktrees layout usually is, with a `main` worktree
-    /// inside it that tracks `origin/main`.
+    /// worktrunk's bare layout at `root/<owner>/<repo>`: the bare repo in
+    /// `<repo>/.git`, `origin/HEAD` set, and a worktree for the default
+    /// branch at `<repo>/<branch>` that tracks `origin/<branch>`.
+    /// <https://worktrunk.dev/tips-patterns/#bare-repository-layout>
     pub fn bare(&self, remote: &Path, owner: &str, repo: &str) -> PathBuf {
+        let dest = self.repo_path(owner, repo);
+        self.git(
+            self.dir.path(),
+            &[
+                "clone",
+                "--bare",
+                path_str(remote),
+                path_str(&dest.join(".git")),
+            ],
+        );
+        self.fetch_remote_branches(&dest);
+        self.git(&dest, &["remote", "set-head", "origin", "--auto"]);
+        self.add_main_worktree(&dest);
+        dest
+    }
+
+    /// The spec's original bare layout: the bare repo directly at
+    /// `root/<owner>/<repo>` and a worktree for the default branch at
+    /// `<repo>/<branch>` that tracks `origin/<branch>`. No explicit
+    /// `set-head`, though git 2.48+ creates `origin/HEAD` on fetch anyway.
+    pub fn bare_flat(&self, remote: &Path, owner: &str, repo: &str) -> PathBuf {
         let dest = self.repo_path(owner, repo);
         self.git(
             self.dir.path(),
             &["clone", "--bare", path_str(remote), path_str(&dest)],
         );
-        // `clone --bare` sets no fetch refspec, so there are no
-        // remote-tracking branches until we add one.
+        self.fetch_remote_branches(&dest);
+        self.add_main_worktree(&dest);
+        dest
+    }
+
+    /// `clone --bare` sets no fetch refspec, so there are no remote-tracking
+    /// branches until one is added and fetched.
+    fn fetch_remote_branches(&self, bare: &Path) {
         self.git(
-            &dest,
+            bare,
             &[
                 "config",
                 "remote.origin.fetch",
                 "+refs/heads/*:refs/remotes/origin/*",
             ],
         );
-        self.git(&dest, &["fetch", "origin"]);
-        self.git(&dest, &["worktree", "add", "main", "main"]);
+        self.git(bare, &["fetch", "--quiet", "origin"]);
+    }
+
+    /// A worktree for the remote's default branch (the bare repo's `HEAD`),
+    /// named after the branch and tracking it on `origin`.
+    fn add_main_worktree(&self, bare: &Path) {
+        let output = self.git(bare, &["symbolic-ref", "--short", "HEAD"]);
+        let branch = output.trim();
+        self.git(bare, &["worktree", "add", "--quiet", branch, branch]);
         self.git(
-            &dest.join("main"),
-            &["branch", "--set-upstream-to=origin/main"],
+            &bare.join(branch),
+            &[
+                "branch",
+                "--quiet",
+                &format!("--set-upstream-to=origin/{branch}"),
+            ],
+        );
+    }
+
+    /// A worktree of a normal clone placed beside it, the way worktrunk
+    /// does by default: `root/<owner>/<repo>.<name>` on a new branch
+    /// `<name>` with no upstream.
+    pub fn sibling_worktree(&self, clone: &Path, name: &str) -> PathBuf {
+        let mut dir_name = clone.file_name().unwrap().to_os_string();
+        dir_name.push(format!(".{name}"));
+        let dest = clone.with_file_name(dir_name);
+        self.git(
+            clone,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "--no-track",
+                "-b",
+                name,
+                path_str(&dest),
+                "origin/main",
+            ],
         );
         dest
     }
@@ -152,6 +222,7 @@ impl Fixture {
             &[
                 "worktree",
                 "add",
+                "--quiet",
                 "--no-track",
                 "-b",
                 name,

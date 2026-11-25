@@ -25,7 +25,7 @@ drift is built around subcommands, one per kind of check. The first and only sub
 | Bare `drift` | runs every check (only `repos` for now) |
 | Branch with no upstream | count commits ahead of `origin/<default branch>` |
 | Clean worktrees | always shown |
-| Bare repo layout | `owner/repo` is the bare repo; worktrees, including the default branch's, live inside it |
+| Bare repo layout | worktrunk's: the bare repo is `owner/repo/.git`; worktrees, including the default branch's, live in `owner/repo/<branch>`. A bare repo directly at `owner/repo` also works |
 | Fetching | always fetch; deal with speed if it becomes a problem |
 | Untracked files | list file names |
 | Ignored files | never shown (config option is in Later) |
@@ -98,21 +98,31 @@ Why build: most tools find repos by looking for a `.git` directory, which misses
 
 Layout is `<root>/<owner>/<repo>`. drift looks exactly two levels below each root and goes no deeper.
 
-For each `<owner>/<repo>` directory:
+For each `<owner>/<repo>` directory, drift asks git rather than guessing from the files, with one call: `git rev-parse --is-bare-repository --path-format=absolute --git-dir --git-common-dir`.
 
-1. If it has a `.git` directory, it is a normal clone.
-2. If it is a bare repo (`git rev-parse --is-bare-repository` is true), it is a bare repo.
-3. Otherwise skip it.
+1. git says it is not a repository, or the repository it found is not this directory or its `.git` (for example a parent directory is a repo): skip it.
+2. The git dir and the common dir differ: it is a linked worktree of some other repo (such as worktrunk's `repo.branch` sibling directories for normal clones): skip it. It shows up under the repo it belongs to.
+3. It is bare: it is a bare repo.
+4. Otherwise it is a normal clone.
 
-Bare repo layout:
+Bare repo layout, as set up by [worktrunk](https://worktrunk.dev/tips-patterns/#bare-repository-layout):
 
 ```
-~/code/tstapleton/dotfiles/        bare repo (HEAD, objects/, refs/, worktrees/)
+~/code/tstapleton/dotfiles/.git/   bare repo (git clone --bare <url> dotfiles/.git)
 ~/code/tstapleton/dotfiles/main/   worktree for the default branch
 ~/code/tstapleton/dotfiles/zed/    another worktree
 ```
 
-Worktrees come from `git worktree list --porcelain`, not from walking directories. drift never treats a worktree directory as a repo of its own.
+A bare repo directly at `~/code/tstapleton/dotfiles/` (HEAD, objects/, refs/ in that directory) is found the same way.
+
+Worktrees come from `git worktree list --porcelain -z`, not from walking directories. drift never treats a worktree directory as a repo of its own.
+
+The default branch is the first of:
+
+1. what `origin/HEAD` points to (set by `git clone`, by worktrunk's `git remote set-head origin --auto`, and by `git fetch` since git 2.48)
+2. for a bare repo, what its own `HEAD` points to
+3. `main`, then `master`, if it exists on `origin`
+4. otherwise unknown, and no worktree gets the `*`
 
 Worktrees whose directory is gone (prunable) are reported, not hidden.
 
