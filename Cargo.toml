@@ -1,0 +1,35 @@
+[package]
+name = "drift"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Show what exists on this machine but not on the remote, across every git repo and worktree"
+license = "MIT"
+repository = "https://github.com/tstapleton/drift"
+publish = false
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+
+[dev-dependencies]
+assert_cmd = "2.2.2"
+
+[profile.release]
+overflow-checks = true
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# crash and leftover-code lints from the restriction group
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+dbg_macro = "warn"
+allow_attributes_without_reason = "warn"
