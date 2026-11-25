@@ -5,4 +5,6 @@
 
 pub mod discovery;
 pub mod git;
+pub mod pool;
+pub mod repos;
 pub mod status;

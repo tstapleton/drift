@@ -131,8 +131,9 @@ Worktrees whose directory is gone (prunable) are reported, not hidden.
 needs-pull and upstream-deleted are only accurate after a fetch, so drift always fetches.
 
 - Fetch all repos in parallel on start, with `--prune`, so deleted upstream branches show up.
-- Fetch failures (offline, auth) do not stop the run. The repo is marked "fetch failed" and the rest of its status is still shown, based on the refs already on disk.
-- Fetch never prompts for credentials (`GIT_TERMINAL_PROMPT=0`, ssh `BatchMode=yes`).
+- Fetch only touches remote-tracking refs: `git fetch --prune --no-prune-tags --no-write-fetch-head --no-auto-maintenance`. `--no-prune-tags` overrides a `fetch.pruneTags` setting, which would otherwise delete local-only tags.
+- Fetch failures (offline, auth) do not stop the run. The repo is marked "fetch failed" with a one-line reason from git, and the rest of its status is still shown, based on the refs already on disk.
+- Fetch never prompts for credentials (`GIT_TERMINAL_PROMPT=0`, empty `GIT_ASKPASS`, ssh `BatchMode=yes`) and gives up on an unreachable ssh host after 10 seconds (ssh `ConnectTimeout=10`).
 - Performance is a later problem (see Later).
 
 ## Status per worktree

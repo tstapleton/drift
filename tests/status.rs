@@ -10,10 +10,10 @@ use drift::status::{RepoReport, State, WorktreeReport, WorktreeStatus, repo_stat
 
 fn reports(fx: &Fixture) -> Vec<RepoReport> {
     let git = fx.git_cli();
-    discover(&git, &[fx.root()])
+    discover(&git, &[fx.root()], 4)
         .unwrap()
         .into_iter()
-        .map(|repo| repo_status(&git, repo).unwrap())
+        .map(|repo| repo_status(&git, &repo).unwrap())
         .collect()
 }
 

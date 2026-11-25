@@ -30,7 +30,7 @@ fn finds_clones_and_both_bare_layouts_sorted_by_owner_and_name() {
     fx.clone(&remote, "amy", "plain");
     fx.bare_flat(&remote, "amy", "flat");
 
-    let repos = discover(&fx.git_cli(), &[fx.root()]).unwrap();
+    let repos = discover(&fx.git_cli(), &[fx.root()], 4).unwrap();
 
     assert_eq!(names(&repos), ["amy/flat", "amy/plain", "zoe/worktrunk"]);
     let kinds: Vec<RepoKind> = repos.iter().map(|r| r.kind).collect();
@@ -54,7 +54,7 @@ fn skips_plain_directories_files_and_deeper_repos() {
         &["clone", "--quiet", common::path_str(&remote), "deep"],
     );
 
-    let repos = discover(&fx.git_cli(), &[root]).unwrap();
+    let repos = discover(&fx.git_cli(), &[root], 4).unwrap();
 
     assert_eq!(names(&repos), Vec::<String>::new());
 }
@@ -67,7 +67,7 @@ fn skips_directories_inside_a_parent_repo() {
     std::fs::create_dir_all(owner.join("sub")).unwrap();
     fx.git(&owner, &["init", "--quiet"]);
 
-    let repos = discover(&fx.git_cli(), &[fx.root()]).unwrap();
+    let repos = discover(&fx.git_cli(), &[fx.root()], 4).unwrap();
 
     assert_eq!(names(&repos), Vec::<String>::new());
 }
@@ -79,7 +79,7 @@ fn sibling_worktree_of_a_clone_is_listed_under_the_clone_not_as_a_repo() {
     let clone = fx.clone(&remote, "o", "plain");
     let sibling = fx.sibling_worktree(&clone, "feat");
 
-    let repos = discover(&fx.git_cli(), &[fx.root()]).unwrap();
+    let repos = discover(&fx.git_cli(), &[fx.root()], 4).unwrap();
 
     assert_eq!(names(&repos), ["o/plain"]);
     assert_eq!(branches(&repos[0]), [Some("main"), Some("feat")]);
@@ -95,7 +95,7 @@ fn bare_repo_lists_working_worktrees_only_sorted_by_path() {
     fx.add_worktree(&repo, "zed");
     fx.add_worktree(&repo, "alpha");
 
-    let repos = discover(&fx.git_cli(), &[fx.root()]).unwrap();
+    let repos = discover(&fx.git_cli(), &[fx.root()], 4).unwrap();
 
     assert_eq!(names(&repos), ["tstapleton/dotfiles"]);
     assert_eq!(
@@ -114,7 +114,7 @@ fn default_branch_for_each_layout() {
     fx.bare(&main, "o", "worktrunk");
     fx.bare_flat(&main, "o", "flat");
 
-    let repos = discover(&fx.git_cli(), &[fx.root()]).unwrap();
+    let repos = discover(&fx.git_cli(), &[fx.root()], 4).unwrap();
 
     let defaults: Vec<(String, Option<&str>)> = repos
         .iter()
@@ -152,7 +152,7 @@ fn detached_worktree_is_listed() {
         ],
     );
 
-    let repos = discover(&fx.git_cli(), &[fx.root()]).unwrap();
+    let repos = discover(&fx.git_cli(), &[fx.root()], 4).unwrap();
 
     let spike = repos[0]
         .worktrees
@@ -171,7 +171,7 @@ fn worktree_whose_directory_is_gone_is_reported_as_prunable() {
     let gone = fx.add_worktree(&repo, "gone");
     std::fs::remove_dir_all(&gone).unwrap();
 
-    let repos = discover(&fx.git_cli(), &[fx.root()]).unwrap();
+    let repos = discover(&fx.git_cli(), &[fx.root()], 4).unwrap();
 
     let entry = repos[0]
         .worktrees
@@ -188,7 +188,7 @@ fn unicode_and_spaces_in_names() {
     let repo = fx.bare(&remote, "zoë", "my repo");
     fx.add_worktree(&repo, "café");
 
-    let repos = discover(&fx.git_cli(), &[fx.root()]).unwrap();
+    let repos = discover(&fx.git_cli(), &[fx.root()], 4).unwrap();
 
     assert_eq!(names(&repos), ["zoë/my repo"]);
     assert!(
@@ -214,7 +214,7 @@ fn several_roots_are_scanned_in_order() {
         &["clone", "--quiet", common::path_str(&remote), "second"],
     );
 
-    let repos = discover(&fx.git_cli(), &[second_root, other_root]).unwrap();
+    let repos = discover(&fx.git_cli(), &[second_root, other_root], 4).unwrap();
 
     assert_eq!(names(&repos), ["b/first", "a/second"]);
 }
@@ -224,7 +224,7 @@ fn missing_root_is_an_error_naming_it() {
     let fx = Fixture::new();
     let missing = fx.root().join("nope");
 
-    let err = discover(&fx.git_cli(), std::slice::from_ref(&missing)).unwrap_err();
+    let err = discover(&fx.git_cli(), std::slice::from_ref(&missing), 4).unwrap_err();
 
     assert!(matches!(&err, DiscoveryError::Io { path, .. } if *path == missing));
     assert!(err.to_string().contains("nope"), "{err}");

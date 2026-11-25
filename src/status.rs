@@ -64,6 +64,9 @@ pub struct RepoReport {
     pub kind: RepoKind,
     pub default_branch: Option<DefaultBranch>,
     pub stash_count: usize,
+    /// Why the fetch failed, when it did. The rest of the report is then
+    /// based on the remote-tracking refs already on disk.
+    pub fetch_error: Option<String>,
     pub worktrees: Vec<WorktreeReport>,
 }
 
@@ -73,46 +76,39 @@ pub struct RepoReport {
 /// # Errors
 ///
 /// Fails when any git call fails.
-pub fn repo_status(git: &impl Git, repo: Repo) -> Result<RepoReport, GitError> {
-    let Repo {
-        owner,
-        name,
-        path,
-        kind,
-        default_branch,
-        worktrees,
-    } = repo;
-
-    let stash_count = git.stash_count(&path)?;
-    let worktrees = worktrees
-        .into_iter()
-        .map(|entry| worktree_report(git, entry, default_branch.as_ref()))
+pub fn repo_status(git: &impl Git, repo: &Repo) -> Result<RepoReport, GitError> {
+    let stash_count = git.stash_count(&repo.path)?;
+    let worktrees = repo
+        .worktrees
+        .iter()
+        .map(|entry| worktree_report(git, entry, repo.default_branch.as_ref()))
         .collect::<Result<Vec<_>, _>>()?;
 
     Ok(RepoReport {
-        owner,
-        name,
-        path,
-        kind,
-        default_branch,
+        owner: repo.owner.clone(),
+        name: repo.name.clone(),
+        path: repo.path.clone(),
+        kind: repo.kind,
+        default_branch: repo.default_branch.clone(),
         stash_count,
+        fetch_error: None,
         worktrees,
     })
 }
 
 fn worktree_report(
     git: &impl Git,
-    entry: WorktreeEntry,
+    entry: &WorktreeEntry,
     default_branch: Option<&DefaultBranch>,
 ) -> Result<WorktreeReport, GitError> {
     let status = if entry.prunable.is_some() {
         None
     } else {
-        Some(worktree_status(git, &entry, default_branch)?)
+        Some(worktree_status(git, entry, default_branch)?)
     };
     Ok(WorktreeReport {
-        path: entry.path,
-        branch: entry.branch,
+        path: entry.path.clone(),
+        branch: entry.branch.clone(),
         status,
     })
 }

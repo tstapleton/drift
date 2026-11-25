@@ -23,8 +23,9 @@ const REPO_ENV_VARS: &[&str] = &[
     "GIT_PREFIX",
 ];
 
-/// Typed access to the git operations drift needs.
-pub trait Git {
+/// Typed access to the git operations drift needs. `Sync` so one runner
+/// can be shared by the worker pool.
+pub trait Git: Sync {
     /// What git thinks `dir` is. `None` when `dir` is not in a repository.
     ///
     /// # Errors
@@ -80,6 +81,16 @@ pub trait Git {
     /// Fails when git fails (including when `base` doesn't exist) or prints
     /// output drift doesn't expect.
     fn commits_since(&self, worktree: &Path, base: &str) -> Result<Vec<Commit>, GitError>;
+
+    /// Fetches from the remote with `--prune`, so deleted upstream branches
+    /// show up. The only git command drift runs that changes anything, and
+    /// it only changes remote-tracking refs: local tags are kept, no
+    /// `FETCH_HEAD` is written, and no background maintenance starts.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the fetch fails (offline, auth, missing remote).
+    fn fetch(&self, repo: &Path) -> Result<(), GitError>;
 
     /// How many stashes the repo at `repo` has.
     ///
@@ -378,6 +389,19 @@ impl Git for GitCli {
         parse_commits(&text).map_err(|reason| unexpected(worktree, &args, reason, text))
     }
 
+    fn fetch(&self, repo: &Path) -> Result<(), GitError> {
+        let args = [
+            "fetch",
+            "--quiet",
+            "--prune",
+            // Overrides fetch.pruneTags, which would delete local-only tags.
+            "--no-prune-tags",
+            "--no-write-fetch-head",
+            "--no-auto-maintenance",
+        ];
+        self.run(repo, &args).map(drop)
+    }
+
     fn stash_count(&self, repo: &Path) -> Result<usize, GitError> {
         let exists = ["reflog", "exists", "refs/stash"];
         let output = self.output(repo, &exists)?;
@@ -419,12 +443,13 @@ fn unexpected(dir: &Path, args: &[&str], reason: String, output: String) -> GitE
 }
 
 /// The ssh command git should use: the user's own, with `BatchMode=yes`
-/// added so ssh fails instead of asking for a passphrase or host key.
+/// added so ssh fails instead of asking for a passphrase or host key, and a
+/// connect timeout so a network that drops packets can't hang a fetch.
 fn ssh_command_from(existing: Option<OsString>) -> OsString {
     let mut cmd = existing
         .filter(|c| !c.is_empty())
         .unwrap_or_else(|| OsString::from("ssh"));
-    cmd.push(" -o BatchMode=yes");
+    cmd.push(" -o BatchMode=yes -o ConnectTimeout=10");
     cmd
 }
 
@@ -1085,18 +1110,16 @@ mod tests {
 
     #[test]
     fn ssh_command_defaults_to_ssh_in_batch_mode() {
-        assert_eq!(ssh_command_from(None), "ssh -o BatchMode=yes");
-        assert_eq!(
-            ssh_command_from(Some(OsString::new())),
-            "ssh -o BatchMode=yes"
-        );
+        let expected = "ssh -o BatchMode=yes -o ConnectTimeout=10";
+        assert_eq!(ssh_command_from(None), expected);
+        assert_eq!(ssh_command_from(Some(OsString::new())), expected);
     }
 
     #[test]
     fn ssh_command_keeps_the_users_command() {
         assert_eq!(
             ssh_command_from(Some("ssh -i ~/.ssh/work".into())),
-            "ssh -i ~/.ssh/work -o BatchMode=yes"
+            "ssh -i ~/.ssh/work -o BatchMode=yes -o ConnectTimeout=10"
         );
     }
 
@@ -1115,7 +1138,7 @@ mod tests {
         assert_eq!(value("GIT_OPTIONAL_LOCKS"), Some(Some("0".into())));
         assert_eq!(value("LC_ALL"), Some(Some("C".into())));
         let ssh = value("GIT_SSH_COMMAND").flatten().unwrap_or_default();
-        assert!(ssh.ends_with(" -o BatchMode=yes"), "GIT_SSH_COMMAND: {ssh}");
+        assert!(ssh.contains(" -o BatchMode=yes"), "GIT_SSH_COMMAND: {ssh}");
         for var in REPO_ENV_VARS {
             assert_eq!(value(var), Some(None), "{var} should be removed");
         }

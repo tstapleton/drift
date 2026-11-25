@@ -4,6 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::git::{DefaultBranch, Git, GitError, RepoProbe, WorktreeEntry};
+use crate::pool::parallel_map;
 
 /// How a repo is laid out on disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,23 +44,34 @@ pub enum DiscoveryError {
 }
 
 /// Finds every repo exactly two levels below each root, with its worktrees
-/// and default branch. Repos come out sorted by root, then owner, then name.
+/// and default branch, asking git about up to `workers` directories at
+/// once. Repos come out sorted by root, then owner, then name.
 ///
 /// # Errors
 ///
 /// Fails when a root or owner directory can't be read, or when git fails
 /// on a directory that is a repo.
-pub fn discover(git: &impl Git, roots: &[PathBuf]) -> Result<Vec<Repo>, DiscoveryError> {
-    let mut repos = Vec::new();
+pub fn discover(
+    git: &impl Git,
+    roots: &[PathBuf],
+    workers: usize,
+) -> Result<Vec<Repo>, DiscoveryError> {
+    let mut candidates = Vec::new();
     for root in roots {
         for owner_dir in subdirectories(root)? {
             let owner = dir_name(&owner_dir);
             for repo_dir in subdirectories(&owner_dir)? {
-                if let Some(repo) = inspect(git, &owner, &repo_dir)? {
-                    repos.push(repo);
-                }
+                candidates.push((owner.clone(), repo_dir));
             }
         }
+    }
+
+    let found = parallel_map(&candidates, workers, |(owner, dir)| {
+        inspect(git, owner, dir)
+    });
+    let mut repos = Vec::new();
+    for repo in found {
+        repos.extend(repo?);
     }
     Ok(repos)
 }
