@@ -1,0 +1,6 @@
+//! drift: show what exists on this machine but not on the remote.
+//!
+//! The binary in `main.rs` is a thin wrapper; the logic lives here so
+//! integration tests can call it directly.
+
+pub mod git;
