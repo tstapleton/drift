@@ -41,6 +41,7 @@ fn version_prints_package_version() {
 fn drift_in(fx: &Fixture) -> Command {
     let mut cmd = drift();
     cmd.env("HOME", fx.home())
+        .env_remove("XDG_CONFIG_HOME")
         .envs(fx.env())
         .env_remove("NO_COLOR")
         .env_remove("CLICOLOR_FORCE");
@@ -262,4 +263,91 @@ fn color_flag_overrides_detection() {
 fn help_lists_exit_codes() {
     let stdout = stdout_of(drift().arg("--help"));
     assert!(stdout.contains("1  local-only work found"), "{stdout}");
+}
+
+fn write_config(path: &std::path::Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+#[test]
+fn config_in_home_sets_roots_exclude_and_max_listed() {
+    let fx = Fixture::new();
+    let remote = fx.remote("r");
+    // A second root outside ~/code, plus a repo to exclude.
+    let work = fx.home().join("work");
+    std::fs::create_dir_all(work.join("acme")).unwrap();
+    fx.git(
+        &work.join("acme"),
+        &["clone", "--quiet", common::path_str(&remote), "api"],
+    );
+    let clone = fx.clone(&remote, "o", "r");
+    fx.clone(&remote, "o", "archived");
+    for n in 1..=3 {
+        std::fs::write(clone.join(format!("u{n}.txt")), "x").unwrap();
+    }
+    write_config(
+        &fx.home().join(".config/drift/config.toml"),
+        "[repos]\nroots = [\"~/code\", \"~/work\"]\nexclude = [\"o/archived\"]\nmax_listed = 1\n",
+    );
+
+    let stdout = stdout_with_code(drift_in(&fx).arg("repos"), 1);
+
+    assert!(stdout.starts_with("acme\n  api\n"), "{stdout}");
+    assert!(!stdout.contains("archived"), "{stdout}");
+    assert!(stdout.contains("? u1.txt\n      +2 more\n"), "{stdout}");
+}
+
+#[test]
+fn xdg_config_home_wins_over_home_and_the_flag_wins_over_both() {
+    let fx = Fixture::new();
+    fx.clone(&fx.remote("r"), "o", "r");
+    let xdg = fx.home().join("xdg");
+    write_config(
+        &fx.home().join(".config/drift/config.toml"),
+        "[repos]\nroots = [\"/does/not/exist/home\"]\n",
+    );
+    write_config(
+        &xdg.join("drift/config.toml"),
+        "[repos]\nroots = [\"/does/not/exist/xdg\"]\n",
+    );
+    let flag = fx.home().join("flag.toml");
+    write_config(&flag, "[repos]\nroots = [\"~/code\"]\n");
+
+    let stderr = stderr_with_code(drift_in(&fx).arg("repos").env("XDG_CONFIG_HOME", &xdg), 2);
+    assert!(stderr.contains("/does/not/exist/xdg"), "{stderr}");
+
+    drift_in(&fx)
+        .args(["repos", "--config"])
+        .arg(&flag)
+        .env("XDG_CONFIG_HOME", &xdg)
+        .assert()
+        .code(0);
+}
+
+#[test]
+fn missing_config_flag_file_is_an_error() {
+    let fx = Fixture::new();
+    let stderr = stderr_with_code(
+        drift_in(&fx).args(["--config", "/does/not/exist.toml", "repos"]),
+        2,
+    );
+    assert!(
+        stderr.starts_with(
+            "drift: could not read config file /does/not/exist.toml\n  caused by: No such file"
+        ),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn unknown_config_key_is_an_error_naming_it() {
+    let fx = Fixture::new();
+    let path = fx.home().join(".config/drift/config.toml");
+    write_config(&path, "[repos]\nroot = [\"~/code\"]\n");
+
+    let stderr = stderr_with_code(drift_in(&fx).arg("repos"), 2);
+
+    assert!(stderr.contains("invalid config file"), "{stderr}");
+    assert!(stderr.contains("unknown field `root`"), "{stderr}");
 }

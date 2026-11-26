@@ -25,10 +25,11 @@ pub enum CheckError {
     NoMatch(Vec<String>),
 }
 
-/// Finds every repo under `roots` that matches `filters` (all of them when
-/// `filters` is empty), fetches each one, and reads its status, working on
-/// up to `workers` repos at once. A failed fetch is recorded in the repo's
-/// report and does not stop the run.
+/// Finds every repo under `roots`, drops those matching `exclude`, keeps
+/// those matching `filters` (all of them when `filters` is empty), then
+/// fetches each one and reads its status, working on up to `workers` repos
+/// at once. A failed fetch is recorded in the repo's report and does not
+/// stop the run.
 ///
 /// # Errors
 ///
@@ -38,9 +39,11 @@ pub fn check(
     git: &impl Git,
     roots: &[PathBuf],
     filters: &[Pattern],
+    exclude: &[Pattern],
     workers: usize,
 ) -> Result<Vec<RepoReport>, CheckError> {
     let mut repos = discover(git, roots, workers)?;
+    repos.retain(|r| !exclude.iter().any(|e| e.matches(&r.owner, &r.name)));
     if !filters.is_empty() {
         let unmatched: Vec<String> = filters
             .iter()

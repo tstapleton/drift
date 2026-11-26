@@ -230,6 +230,13 @@ max_listed = 5
 
 Unknown keys are an error (`#[serde(deny_unknown_fields)]`), so typos don't pass silently.
 
+- Every key is optional; the values above are the defaults. With no config file at the default location, drift runs with the defaults, so it works right after install.
+- `--config <path>` uses that file instead, and the file must exist.
+- A relative `XDG_CONFIG_HOME` is ignored, as the XDG spec says.
+- `roots` entries must be absolute or start with `~/`; a leading `~` is the only expansion. `roots` can't be empty.
+- `exclude` takes the same forms as filters (owner, repo name, `owner/repo`). Excluded repos are skipped before filters and fetching, so a filter can't select them.
+- `fetch_concurrency` must be at least 1. It bounds the whole scan (discovery, fetch, and status), not only fetching.
+
 ## Performance
 
 - Repos are independent: scan and fetch in parallel with a bounded pool.

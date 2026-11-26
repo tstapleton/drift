@@ -9,11 +9,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anstream::ColorChoice;
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use drift::config::{self, ConfigError, ReposSettings};
 use drift::filter::Pattern;
 use drift::git::GitCli;
 use drift::json;
 use drift::output::{RenderOptions, render};
-use drift::repos::{CheckError, DEFAULT_CONCURRENCY, check};
+use drift::repos::{CheckError, check};
 use drift::status::RepoReport;
 use serde::Serialize;
 
@@ -36,6 +37,15 @@ struct Cli {
     /// When to use color.
     #[arg(long, global = true, value_enum, value_name = "WHEN", default_value_t = ColorWhen::Auto)]
     color: ColorWhen,
+
+    #[arg(
+        long,
+        global = true,
+        value_name = "PATH",
+        help = "Config file to use instead of $XDG_CONFIG_HOME/drift/config.toml \
+                (or ~/.config/drift/config.toml). It must exist."
+    )]
+    config: Option<PathBuf>,
 
     #[command(subcommand)]
     command: Option<Command>,
@@ -80,8 +90,8 @@ fn main() -> ExitCode {
     .write_global();
 
     let result = match &cli.command {
-        Some(Command::Repos(args)) => run_repos(&args.filters, cli.json),
-        None => run_all(cli.json),
+        Some(Command::Repos(args)) => run_repos(&cli, &args.filters),
+        None => run_all(&cli),
     };
     match result {
         Ok(Outcome::Clear) => ExitCode::SUCCESS,
@@ -96,8 +106,11 @@ fn main() -> ExitCode {
 /// Something stopped drift from finishing a check.
 #[derive(Debug, thiserror::Error)]
 enum AppError {
-    #[error("HOME is not set, so drift can't find ~/code")]
+    #[error("HOME is not set")]
     NoHome,
+
+    #[error(transparent)]
+    Config(#[from] ConfigError),
 
     #[error("the system clock is before 1970")]
     Clock,
@@ -115,34 +128,48 @@ enum AppError {
 /// Runs every check in turn. The exit code is the highest of the checks';
 /// with `--json`, the output is an array with one envelope per check.
 /// Only `repos` exists so far.
-fn run_all(as_json: bool) -> Result<Outcome, AppError> {
-    let reports = repos(&[])?;
-    if as_json {
+fn run_all(cli: &Cli) -> Result<Outcome, AppError> {
+    let settings = repos_settings(cli)?;
+    let reports = repos(&settings, &[])?;
+    if cli.json {
         print_json(&[json::repos(&reports)])?;
     } else {
-        print_tree(&reports)?;
+        print_tree(&reports, &settings)?;
     }
     Ok(outcome(&reports))
 }
 
 /// `drift repos`: one envelope with `--json`, otherwise the tree.
-fn run_repos(filters: &[Pattern], as_json: bool) -> Result<Outcome, AppError> {
-    let reports = repos(filters)?;
-    if as_json {
+fn run_repos(cli: &Cli, filters: &[Pattern]) -> Result<Outcome, AppError> {
+    let settings = repos_settings(cli)?;
+    let reports = repos(&settings, filters)?;
+    if cli.json {
         print_json(&json::repos(&reports))?;
     } else {
-        print_tree(&reports)?;
+        print_tree(&reports, &settings)?;
     }
     Ok(outcome(&reports))
 }
 
-fn repos(filters: &[Pattern]) -> Result<Vec<RepoReport>, AppError> {
-    // Until the config file exists (build step 8), the root is ~/code.
+/// The `[repos]` settings from the config file, or the defaults.
+fn repos_settings(cli: &Cli) -> Result<ReposSettings, AppError> {
     let home = std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
         .ok_or(AppError::NoHome)?;
-    let roots = [PathBuf::from(home).join("code")];
-    Ok(check(&GitCli::new(), &roots, filters, DEFAULT_CONCURRENCY)?)
+    let xdg = std::env::var_os("XDG_CONFIG_HOME");
+    let location = config::locate(cli.config.as_deref(), xdg.as_deref(), &home);
+    Ok(config::load(&location, &home)?)
+}
+
+fn repos(settings: &ReposSettings, filters: &[Pattern]) -> Result<Vec<RepoReport>, AppError> {
+    Ok(check(
+        &GitCli::new(),
+        &settings.roots,
+        filters,
+        &settings.exclude,
+        settings.workers,
+    )?)
 }
 
 fn outcome(reports: &[RepoReport]) -> Outcome {
@@ -153,10 +180,10 @@ fn outcome(reports: &[RepoReport]) -> Outcome {
     }
 }
 
-fn print_tree(reports: &[RepoReport]) -> Result<(), AppError> {
+fn print_tree(reports: &[RepoReport], settings: &ReposSettings) -> Result<(), AppError> {
     let options = RenderOptions {
         now: now()?,
-        max_listed: 5,
+        max_listed: settings.max_listed,
     };
     print(&render(reports, &options))
 }

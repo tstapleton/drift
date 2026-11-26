@@ -12,5 +12,6 @@ pub mod pool;
 pub mod repos;
 pub mod status;
 
+pub mod config;
 #[cfg(test)]
 mod test_support;

@@ -8,7 +8,7 @@ use drift::repos::check;
 use drift::status::{RepoReport, State};
 
 fn run(fx: &Fixture) -> Vec<RepoReport> {
-    check(&fx.git_cli(), &[fx.root()], &[], 4).unwrap()
+    check(&fx.git_cli(), &[fx.root()], &[], &[], 4).unwrap()
 }
 
 fn states(report: &RepoReport, branch: &str) -> Vec<State> {
@@ -142,7 +142,7 @@ fn filters_select_repos_before_fetching() {
 
     let names = |filters: &[&str]| -> Vec<String> {
         let patterns: Vec<Pattern> = filters.iter().map(|f| Pattern::parse(f).unwrap()).collect();
-        check(&fx.git_cli(), &[fx.root()], &patterns, 4)
+        check(&fx.git_cli(), &[fx.root()], &patterns, &[], 4)
             .unwrap()
             .iter()
             .map(|r| format!("{}/{}", r.owner, r.name))
@@ -176,7 +176,29 @@ fn a_filter_that_matches_nothing_is_an_error() {
         Pattern::parse("x/y").unwrap(),
     ];
 
-    let err = check(&fx.git_cli(), &[fx.root()], &patterns, 4).unwrap_err();
+    let err = check(&fx.git_cli(), &[fx.root()], &patterns, &[], 4).unwrap_err();
 
     assert_eq!(err.to_string(), "no repo matches dotfles, x/y");
+}
+
+#[test]
+fn excluded_repos_are_skipped_before_filters_and_fetch() {
+    let fx = Fixture::new();
+    let remote = fx.remote("r");
+    fx.clone(&remote, "tstapleton", "dotfiles");
+    fx.clone(&remote, "someowner", "archived-repo");
+    fx.clone(&remote, "someowner", "live");
+    let exclude = [Pattern::parse("someowner/archived-repo").unwrap()];
+
+    let reports = check(&fx.git_cli(), &[fx.root()], &[], &exclude, 4).unwrap();
+    let names: Vec<String> = reports
+        .iter()
+        .map(|r| format!("{}/{}", r.owner, r.name))
+        .collect();
+    assert_eq!(names, ["someowner/live", "tstapleton/dotfiles"]);
+
+    // An excluded repo can't be selected by a filter either.
+    let filters = [Pattern::parse("archived-repo").unwrap()];
+    let err = check(&fx.git_cli(), &[fx.root()], &filters, &exclude, 4).unwrap_err();
+    assert_eq!(err.to_string(), "no repo matches archived-repo");
 }
