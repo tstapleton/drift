@@ -283,12 +283,15 @@ todo = "warn"
 unimplemented = "warn"
 dbg_macro = "warn"
 allow_attributes_without_reason = "warn"
+indexing_slicing = "warn"
+string_slice = "warn"
 ```
 
 - `pedantic` is clippy's strict group, closest to a strict eslint preset. Individual lints can be turned off with a stated reason.
 - `unwrap_used` / `expect_used` / `panic` mean the program can't crash on bad input; every failure goes through `Result` to exit code 2 with a message.
+- `indexing_slicing` / `string_slice` close the other common crash: `items[i]` or `&text[a..b]` out of range (or inside a UTF-8 character). Use `.get(..)` instead.
 - `allow_attributes_without_reason` forces a written reason on every lint exception, like requiring a comment on `eslint-disable`.
-- `clippy.toml` sets `allow-unwrap-in-tests = true` and `allow-expect-in-tests = true`.
+- `clippy.toml` sets `allow-unwrap-in-tests`, `allow-expect-in-tests`, and `allow-indexing-slicing-in-tests` to `true`.
 - CI turns every warning into a failure: `cargo clippy --all-targets -- -D warnings`.
 - `rust-version` in `Cargo.toml` pins the minimum Rust version.
 - Release profile keeps `overflow-checks = true`, so integer overflow fails loudly instead of wrapping.
