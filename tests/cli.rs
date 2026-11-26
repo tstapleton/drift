@@ -132,7 +132,7 @@ esac
     let config = home.join("drift.toml");
     std::fs::write(
         &config,
-        "[dotfiles]\nrepo = \"~/dots\"\n[software]\nrepo = \"~/dots\"\napp_dirs = [\"~/Apps\"]\n",
+        "[dotfiles]\nrepo = \"~/dots\"\n[software]\nbrewfile = \"~/dots/Brewfile\"\napp_dirs = [\"~/Apps\"]\n",
     )
     .unwrap();
     config
@@ -207,6 +207,28 @@ fn software_lists_untracked_packages_and_exits_1() {
         stdout,
         "not tracked\n  brew \"llm\"\n  to add: brew bundle add llm\n"
     );
+}
+
+#[test]
+fn ignore_files_next_to_the_config_file_skip_dotfiles_and_apps() {
+    let fx = Fixture::new();
+    let config = machine(&fx, &[]);
+    std::fs::write(fx.home().join(".npmrc"), "x").unwrap();
+    std::fs::create_dir_all(fx.home().join("Apps/Festivitas.app/Contents")).unwrap();
+
+    let before = stdout_with_code(&mut drift_on(&fx, &config), 1);
+    assert!(before.contains("~/.npmrc"), "{before}");
+    assert!(before.contains("Festivitas.app"), "{before}");
+
+    let dir = config.parent().unwrap();
+    std::fs::write(dir.join("home.ignore"), "# npm's settings\n.npmrc\n").unwrap();
+    std::fs::write(
+        dir.join("apps.ignore"),
+        "# installed by hand\nFestivitas.app  # https://festivitas.app/\n",
+    )
+    .unwrap();
+
+    drift_on(&fx, &config).assert().code(0);
 }
 
 #[test]

@@ -1,12 +1,12 @@
-//! The `software` check: compares the dotfiles repo's `Brewfile` and
-//! `macos/apps.txt` with what's installed, both ways.
+//! The `software` check: compares the Brewfile with what's installed, both
+//! ways, and lists apps that nothing accounts for.
 //!
 //! - Brew: Brewfile formulae and casks that aren't installed (not applied),
 //!   and formulae installed on request or casks that the Brewfile doesn't
 //!   list (not tracked).
-//! - Apps: `.app` bundles in the app folders that no Brewfile cask, Brewfile
-//!   `mas` entry, or `apps.txt` line covers (not tracked). Apple's own apps
-//!   are skipped.
+//! - Apps: `.app` bundles in the app folders that no Brewfile cask or
+//!   Brewfile `mas` entry covers, and that drift's `apps.ignore` doesn't list
+//!   (not tracked). Apple's own apps are skipped.
 //!
 //! Every outside command goes through [`Runner`], and every one of them only
 //! reads.
@@ -17,7 +17,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::lines::read_lines;
+use globset::GlobSet;
+
+use crate::lines::{IgnoreFileError, read_globs};
 use crate::pool::parallel_map;
 
 /// What the `software` check found.
@@ -151,10 +153,15 @@ pub enum SoftwareError {
         #[source]
         source: io::Error,
     },
+
+    #[error(transparent)]
+    Ignore(#[from] IgnoreFileError),
 }
 
-/// Compares `<repo>/Brewfile` and `<repo>/macos/apps.txt` with what's
-/// installed. Reads only; changes nothing.
+/// Compares `brewfile` with what brew has installed, and lists the apps in
+/// `app_dirs` that the Brewfile doesn't cover and `apps_ignore` (globs
+/// matched against the `.app` name) doesn't list. Reads only; changes
+/// nothing.
 ///
 /// # Errors
 ///
@@ -162,31 +169,27 @@ pub enum SoftwareError {
 /// file or app folder can't be read.
 pub fn check(
     runner: &impl Runner,
-    repo: &Path,
+    brewfile: &Path,
+    apps_ignore: &Path,
     app_dirs: &[PathBuf],
     workers: usize,
 ) -> Result<SoftwareReport, SoftwareError> {
-    let brewfile = repo.join("Brewfile");
-    let brewfile_text = std::fs::read_to_string(&brewfile).map_err(|source| SoftwareError::Io {
-        path: brewfile.clone(),
+    let brewfile_text = std::fs::read_to_string(brewfile).map_err(|source| SoftwareError::Io {
+        path: brewfile.to_path_buf(),
         source,
     })?;
-    let apps_txt = repo.join("macos").join("apps.txt");
-    let listed_apps = read_lines(&apps_txt).map_err(|source| SoftwareError::Io {
-        path: apps_txt,
-        source,
-    })?;
+    let ignored = read_globs(apps_ignore)?;
 
-    let brew = brew_state(runner, &brewfile)?;
+    let brew = brew_state(runner, brewfile)?;
     let covered = Covered {
         cask_apps: cask_apps(runner, &brew.brewfile_casks)?,
         mas: brewfile_mas(&brewfile_text),
-        listed: listed_apps.iter().map(|line| app_file_name(line)).collect(),
+        ignored,
     };
     let apps = untracked_apps(runner, app_dirs, &covered, workers)?;
 
     Ok(SoftwareReport {
-        brewfile,
+        brewfile: brewfile.to_path_buf(),
         not_tracked: NotTracked {
             formulae: missing_from(&brew.leaves, &brew.brewfile_formulae),
             casks: missing_from(&brew.installed_casks, &brew.brewfile_casks),
@@ -355,22 +358,6 @@ fn brewfile_mas(brewfile: &str) -> Mas {
     mas
 }
 
-/// An `apps.txt` line's app file name: everything up to the first `.app`
-/// that ends a word, such as `Festivitas.app` in
-/// `Festivitas.app  https://festivitas.app/`. The whole line otherwise.
-fn app_file_name(line: &str) -> String {
-    let mut from = 0;
-    while let Some(found) = line.get(from..).and_then(|rest| rest.find(".app")) {
-        let end = from + found + ".app".len();
-        let next = line.get(end..).and_then(|rest| rest.chars().next());
-        if !next.is_some_and(|c| c.is_alphanumeric() || c == '_') {
-            return line.get(..end).unwrap_or(line).to_owned();
-        }
-        from = end;
-    }
-    line.to_owned()
-}
-
 /// For loose name matching, such as `Things 3` and `Things3.app`: no
 /// `.app`, lowercase, letters and digits only.
 fn squash(name: &str) -> String {
@@ -397,11 +384,11 @@ fn missing_from(wanted: &[String], have: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// What the repo says is installed on purpose.
+/// What accounts for an app: the Brewfile, or `apps.ignore`.
 struct Covered {
     cask_apps: HashSet<String>,
     mas: Mas,
-    listed: HashSet<String>,
+    ignored: GlobSet,
 }
 
 /// The `.app` bundles directly in `app_dirs` that the repo doesn't cover.
@@ -447,7 +434,7 @@ fn app_bundles(dir: &Path) -> Result<Vec<PathBuf>, SoftwareError> {
     Ok(apps)
 }
 
-/// The app, when the repo doesn't cover it and it isn't Apple's.
+/// The app, when nothing covers it and it isn't Apple's.
 fn untracked_app(
     runner: &impl Runner,
     path: &Path,
@@ -456,7 +443,7 @@ fn untracked_app(
     let name = path
         .file_name()
         .map_or_default(|name| name.to_string_lossy().into_owned());
-    if covered.cask_apps.contains(&name) {
+    if covered.cask_apps.contains(&name) || covered.ignored.is_match(&name) {
         return Ok(None);
     }
     // Apple's own apps come with macOS.
@@ -472,7 +459,7 @@ fn untracked_app(
     }
     // Fallback when Spotlight has no ID. Names can differ, such as `Things`
     // and `Things3.app`.
-    if covered.mas.names.contains(&squash(&name)) || covered.listed.contains(&name) {
+    if covered.mas.names.contains(&squash(&name)) {
         return Ok(None);
     }
     Ok(Some(App {
@@ -553,20 +540,6 @@ mod tests {
     }
 
     #[test]
-    fn app_file_name_is_the_name_up_to_dot_app() {
-        assert_eq!(
-            app_file_name("Festivitas.app  https://festivitas.app/"),
-            "Festivitas.app"
-        );
-        assert_eq!(
-            app_file_name("Claude Code URL Handler.app    Automatically downloaded"),
-            "Claude Code URL Handler.app"
-        );
-        assert_eq!(app_file_name("My.apple.app"), "My.apple.app");
-        assert_eq!(app_file_name("Something"), "Something");
-    }
-
-    #[test]
     fn brewfile_mas_reads_names_and_ids() {
         let brewfile = "brew \"bat\"\n# mas \"Old\", id: 1\nmas \"Things\", id: 904280696\nmas \"Tot\",id:1491071483 # note\nmaster \"x\"\n";
         let mas = brewfile_mas(brewfile);
@@ -638,19 +611,28 @@ mod tests {
     }
 
     impl Setup {
-        fn new(brewfile: &str, apps_txt: &str) -> Self {
+        fn new(brewfile: &str, apps_ignore: &str) -> Self {
             let dir = tempfile::tempdir().unwrap();
             let repo = dir.path().join("repo");
             let apps = dir.path().join("Applications");
-            fs::create_dir_all(repo.join("macos")).unwrap();
+            fs::create_dir_all(&repo).unwrap();
             fs::create_dir_all(&apps).unwrap();
             fs::write(repo.join("Brewfile"), brewfile).unwrap();
-            fs::write(repo.join("macos/apps.txt"), apps_txt).unwrap();
+            fs::write(dir.path().join("apps.ignore"), apps_ignore).unwrap();
             Self {
                 _dir: dir,
                 repo,
                 apps,
             }
+        }
+
+        fn check(
+            &self,
+            runner: &FakeRunner,
+            app_dirs: &[PathBuf],
+        ) -> Result<SoftwareReport, SoftwareError> {
+            let ignore = self.repo.parent().unwrap().join("apps.ignore");
+            check(runner, &self.repo.join("Brewfile"), &ignore, app_dirs, 4)
         }
 
         /// Makes `<Applications>/<name>`, from the App Store when `mas`.
@@ -694,7 +676,7 @@ mod tests {
     fn compares_brew_both_ways() {
         let setup = Setup::new("", "");
 
-        let report = check(&brew(&setup), &setup.repo, &[], 4).unwrap();
+        let report = setup.check(&brew(&setup), &[]).unwrap();
 
         assert_eq!(
             report.not_tracked,
@@ -715,10 +697,10 @@ mod tests {
     }
 
     #[test]
-    fn apps_are_covered_by_casks_mas_ids_mas_names_or_apps_txt() {
+    fn apps_are_covered_by_casks_mas_ids_mas_names_or_apps_ignore() {
         let setup = Setup::new(
             "mas \"Things\", id: 904280696\nmas \"Tot\", id: 1491071483\n",
-            "# by hand\nFestivitas.app  https://festivitas.app/\n",
+            "# by hand\nFestivitas.app  # https://festivitas.app/\nGoogle Chrome*.app\n",
         );
         let things = setup.app("Things3.app", true);
         let tot = setup.app("Tot.app", true);
@@ -726,6 +708,7 @@ mod tests {
         let other_store = setup.app("Other Store.app", true);
         setup.app("Ghostty.app", false);
         setup.app("Festivitas.app", false);
+        setup.app("Google Chrome Canary.app", false);
         let loose = setup.app("Loose.app", false);
         fs::create_dir(setup.apps.join("Utilities")).unwrap();
         let plist = |app: &Path| app.join("Contents/Info.plist").display().to_string();
@@ -755,7 +738,9 @@ mod tests {
             );
         let missing = setup.apps.join("../NoSuchFolder");
 
-        let report = check(&runner, &setup.repo, &[setup.apps.clone(), missing], 4).unwrap();
+        let report = setup
+            .check(&runner, &[setup.apps.clone(), missing])
+            .unwrap();
 
         assert_eq!(
             report.not_tracked.apps,
@@ -776,7 +761,7 @@ mod tests {
     fn a_failed_brew_command_is_an_error() {
         let setup = Setup::new("", "");
 
-        let err = check(&FakeRunner::new(), &setup.repo, &[], 4).unwrap_err();
+        let err = setup.check(&FakeRunner::new(), &[]).unwrap_err();
 
         assert!(
             err.to_string().starts_with("`brew bundle list --formula"),
@@ -789,7 +774,7 @@ mod tests {
         let setup = Setup::new("", "");
         fs::remove_file(setup.repo.join("Brewfile")).unwrap();
 
-        let err = check(&brew(&setup), &setup.repo, &[], 4).unwrap_err();
+        let err = setup.check(&brew(&setup), &[]).unwrap_err();
 
         assert!(err.to_string().starts_with("could not read"), "{err}");
     }

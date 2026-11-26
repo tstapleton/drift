@@ -2,15 +2,15 @@
 //! `~`, both ways.
 //!
 //! Each file in `<repo>/home/` should be a symlink at the same path under
-//! `~`. Dotfiles under `~` that the repo doesn't have, and that
-//! `<repo>/home-ignore.txt` doesn't list, exist only on this machine.
+//! `~`. Dotfiles under `~` that the repo doesn't have, and that drift's
+//! `home.ignore` doesn't list, exist only on this machine.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
-use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+use globset::GlobSet;
 
-use crate::lines::read_lines;
+use crate::lines::{IgnoreFileError, read_globs};
 
 /// What the `dotfiles` check found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,29 +82,29 @@ pub enum DotfilesError {
     #[error("dotfiles repo {} has no home/ folder", repo.display())]
     NoHomeFolder { repo: PathBuf },
 
-    #[error("invalid glob {pattern:?} in {}", path.display())]
-    Glob {
-        path: PathBuf,
-        pattern: String,
-        #[source]
-        source: globset::Error,
-    },
+    #[error(transparent)]
+    Ignore(#[from] IgnoreFileError),
 }
 
-/// Compares `<repo>/home/` with `home`. Reads only; changes nothing.
+/// Compares `<repo>/home/` with `home`, skipping paths that match the
+/// globs in `ignore_file` (relative to `home`). Reads only; changes nothing.
 ///
 /// # Errors
 ///
 /// Fails when the repo has no `home/` folder, a folder or the ignore file
 /// can't be read, or the ignore file has an invalid glob.
-pub fn check(repo: &Path, home: &Path) -> Result<DotfilesReport, DotfilesError> {
+pub fn check(
+    repo: &Path,
+    home: &Path,
+    ignore_file: &Path,
+) -> Result<DotfilesReport, DotfilesError> {
     let repo_home = repo.join("home");
     if kind_of(&repo_home)? != Kind::Dir {
         return Err(DotfilesError::NoHomeFolder {
             repo: repo.to_path_buf(),
         });
     }
-    let ignore = ignore_set(&repo.join("home-ignore.txt"))?;
+    let ignore = read_globs(ignore_file)?;
 
     let mut not_applied = Vec::new();
     let mut not_tracked = Vec::new();
@@ -210,32 +210,6 @@ impl Walk<'_> {
         }
         Ok(false)
     }
-}
-
-/// The globs in `home-ignore.txt`, relative to `~`. `*` and `?` stay within
-/// one path segment; `**` crosses segments. A missing file ignores nothing.
-fn ignore_set(path: &Path) -> Result<GlobSet, DotfilesError> {
-    let patterns = read_lines(path).map_err(|source| DotfilesError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    let mut builder = GlobSetBuilder::new();
-    for pattern in patterns {
-        let glob = GlobBuilder::new(&pattern)
-            .literal_separator(true)
-            .build()
-            .map_err(|source| DotfilesError::Glob {
-                path: path.to_path_buf(),
-                pattern: pattern.clone(),
-                source,
-            })?;
-        builder.add(glob);
-    }
-    builder.build().map_err(|source| DotfilesError::Glob {
-        path: path.to_path_buf(),
-        pattern: String::new(),
-        source,
-    })
 }
 
 /// Files under `<repo>/home/<dir>`, relative to `<repo>/home/`, sorted.
@@ -383,11 +357,16 @@ mod tests {
         }
 
         fn ignore(&self, text: &str) {
-            fs::write(self.repo.join("home-ignore.txt"), text).unwrap();
+            fs::write(self.ignore_file(), text).unwrap();
+        }
+
+        /// Next to the repo and home, like drift's config folder.
+        fn ignore_file(&self) -> PathBuf {
+            self.home.parent().unwrap().join("home.ignore")
         }
 
         fn check(&self) -> DotfilesReport {
-            check(&self.repo, &self.home).unwrap()
+            check(&self.repo, &self.home, &self.ignore_file()).unwrap()
         }
 
         fn untracked(&self) -> Vec<(String, UntrackedKind)> {
@@ -543,21 +522,8 @@ mod tests {
         let s = Setup::new();
         fs::remove_dir(s.repo.join("home")).unwrap();
 
-        let err = check(&s.repo, &s.home).unwrap_err();
+        let err = check(&s.repo, &s.home, &s.ignore_file()).unwrap_err();
 
         assert!(matches!(err, DotfilesError::NoHomeFolder { .. }), "{err}");
-    }
-
-    #[test]
-    fn an_invalid_glob_is_an_error_naming_it() {
-        let s = Setup::new();
-        s.ignore(".cache\n[oops\n");
-
-        let err = check(&s.repo, &s.home).unwrap_err();
-
-        assert!(
-            err.to_string().starts_with("invalid glob \"[oops\""),
-            "{err}"
-        );
     }
 }

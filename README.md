@@ -6,7 +6,7 @@ Run it before switching machines, deleting a worktree, or wiping a laptop. It ha
 
 - `drift repos` lists uncommitted edits, untracked files, unpushed commits, stashes, and branches whose upstream is gone. It works with normal clones and with bare repos that hold worktrees ([worktrunk's layout](https://worktrunk.dev/tips-patterns/#bare-repository-layout)), mixed in the same directory.
 - `drift dotfiles` compares the dotfiles repo's `home/` folder with `~`.
-- `drift software` compares the dotfiles repo's `Brewfile` and `macos/apps.txt` with installed brew packages and apps.
+- `drift software` compares the dotfiles repo's `Brewfile` with installed brew packages, and lists apps that nothing accounts for.
 
 ```
 tstapleton
@@ -52,7 +52,7 @@ drift repos dotfiles               # a repo name, any owner
 drift repos tstapleton/dotfiles    # one repo
 drift repos --json                 # for scripts
 drift dotfiles                     # dotfiles repo's home/ vs ~
-drift software                     # Brewfile and apps.txt vs what's installed
+drift software                     # Brewfile vs what's installed, plus unknown apps
 ```
 
 Bare `drift` runs all three at once and prints each under a `[repos]`, `[dotfiles]`, `[software]` header. If one fails, the others still print and drift exits 2.
@@ -104,7 +104,7 @@ not applied
   ~/.vimrc      missing link
 ```
 
-`drift dotfiles` expects each file in `<repo>/home/` to be symlinked at the same path under `~`. It walks `~` for dotfiles the repo doesn't have, skipping globs listed in `<repo>/home-ignore.txt` (`*` stays within a folder, `**` crosses folders). It goes into a folder only when `home/` has the same folder, so `~/.config` is listed by what's inside it. A real file where a link should be counts as not tracked, since it may hold changes.
+`drift dotfiles` expects each file in `<repo>/home/` to be symlinked at the same path under `~`. It walks `~` for dotfiles the repo doesn't have, skipping globs listed in `home.ignore` (see Config). It goes into a folder only when `home/` has the same folder, so `~/.config` is listed by what's inside it. A real file where a link should be counts as not tracked, since it may hold changes.
 
 ```
 not tracked
@@ -116,7 +116,7 @@ not applied
   cask "zed"
 ```
 
-`drift software` compares the Brewfile with `brew leaves --installed-on-request` and `brew list --cask`, both ways. It also lists `.app` bundles in `/Applications` and `~/Applications` that no Brewfile cask, Brewfile `mas` entry, or `macos/apps.txt` line covers. Apple's own apps are skipped. It needs `brew` on the `PATH`.
+`drift software` compares the Brewfile with `brew leaves --installed-on-request` and `brew list --cask`, both ways. It also lists `.app` bundles in `/Applications` and `~/Applications` that no Brewfile cask or Brewfile `mas` entry covers and that `apps.ignore` doesn't list. Apple's own apps are skipped. It needs `brew` on the `PATH`.
 
 If drift can't read a folder under `~`, it stops with an error rather than skip it. Give the terminal Full Disk Access if that happens.
 
@@ -175,11 +175,22 @@ fetch_concurrency = 8       # repos worked on at once
 max_listed = 5              # untracked files or commits shown before "+N more"
 
 [dotfiles]
-repo = "~/code/tstapleton/dotfiles"   # holds home/ and home-ignore.txt
+repo = "~/code/tstapleton/dotfiles"   # holds home/
 
 [software]
-repo = "~/code/tstapleton/dotfiles"   # holds Brewfile and macos/apps.txt
+brewfile = "~/code/tstapleton/dotfiles/Brewfile"
 app_dirs = ["/Applications", "~/Applications"]
+```
+
+Two ignore files sit next to the config file, in `~/.config/drift/`. Both are optional; one glob per line, `#` starts a comment. `*` stays within a folder and `**` crosses folders.
+
+- `home.ignore`: paths under `~` that `drift dotfiles` skips, such as caches and history. Relative to `~`.
+- `apps.ignore`: `.app` names that `drift software` skips, such as apps installed by hand. A comment can say where to get each one, so the file doubles as the list of apps to update yourself:
+
+```
+# Installed by hand. Update these yourself.
+Festivitas.app                 # https://festivitas.app/
+Claude Code URL Handler.app    # downloaded by Claude
 ```
 
 Unknown keys are errors, so typos don't pass silently. `--config <path>` uses another file, which must exist.
@@ -209,7 +220,7 @@ Tests build real git repos in temp directories, including a local bare repo as t
 | `src/repos.rs` | the `repos` check: discover, filter, fetch, status |
 | `src/dotfiles.rs` | the `dotfiles` check: links and untracked dotfiles |
 | `src/software.rs` | the `software` check: brew and apps, plus the runner for `brew`, `plutil`, `mdls` |
-| `src/lines.rs` | reads list files such as `home-ignore.txt` |
+| `src/lines.rs` | reads ignore files and other line-based lists |
 | `src/pool.rs` | bounded worker pool |
 | `src/output.rs` | tree view for `repos` |
 | `src/list_output.rs` | text output for `dotfiles` and `software` |

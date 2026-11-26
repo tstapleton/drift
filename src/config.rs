@@ -15,6 +15,17 @@ pub const DEFAULT_MAX_LISTED: usize = 5;
 /// Where the dotfiles repo is, unless the config says otherwise.
 pub const DEFAULT_DOTFILES_REPO: &str = "~/code/tstapleton/dotfiles";
 
+/// The Brewfile, unless the config says otherwise.
+pub const DEFAULT_BREWFILE: &str = "~/code/tstapleton/dotfiles/Brewfile";
+
+/// Globs for paths under `~` that `drift dotfiles` skips. Next to the
+/// config file.
+pub const HOME_IGNORE: &str = "home.ignore";
+
+/// Globs for `.app` names that `drift software` skips. Next to the config
+/// file.
+pub const APPS_IGNORE: &str = "apps.ignore";
+
 /// The config file as written. Unknown keys are errors, so typos don't pass
 /// silently.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -68,14 +79,14 @@ impl Default for DotfilesConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct SoftwareConfig {
-    pub repo: String,
+    pub brewfile: String,
     pub app_dirs: Vec<String>,
 }
 
 impl Default for SoftwareConfig {
     fn default() -> Self {
         Self {
-            repo: DEFAULT_DOTFILES_REPO.to_owned(),
+            brewfile: DEFAULT_BREWFILE.to_owned(),
             app_dirs: vec!["/Applications".to_owned(), "~/Applications".to_owned()],
         }
     }
@@ -94,13 +105,17 @@ pub struct Settings {
 pub struct DotfilesSettings {
     /// The dotfiles repo's working tree. Absolute, `~` expanded.
     pub repo: PathBuf,
+    /// `home.ignore`, next to the config file. May not exist.
+    pub ignore_file: PathBuf,
 }
 
 /// The `software` settings, ready to use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SoftwareSettings {
-    /// The dotfiles repo's working tree. Absolute, `~` expanded.
-    pub repo: PathBuf,
+    /// Absolute, `~` expanded.
+    pub brewfile: PathBuf,
+    /// `apps.ignore`, next to the config file. May not exist.
+    pub apps_ignore: PathBuf,
     /// Folders whose `.app` bundles are checked. Absolute, `~` expanded.
     pub app_dirs: Vec<PathBuf>,
 }
@@ -190,7 +205,10 @@ pub fn load(location: &Location, home: &Path) -> Result<Settings, ConfigError> {
             });
         }
     };
-    settings(&config, home).map_err(|message| ConfigError::Invalid {
+    // The ignore files sit next to the config file, whether or not it
+    // exists.
+    let dir = location.path.parent().unwrap_or_else(|| Path::new(""));
+    settings(&config, home, dir).map_err(|message| ConfigError::Invalid {
         path: location.path.clone(),
         message,
     })
@@ -200,15 +218,18 @@ fn parse(text: &str) -> Result<Config, toml::de::Error> {
     toml::from_str(text)
 }
 
-/// Checks the values and expands `~` in paths.
-fn settings(config: &Config, home: &Path) -> Result<Settings, String> {
+/// Checks the values and expands `~` in paths. `config_dir` holds the
+/// ignore files.
+fn settings(config: &Config, home: &Path, config_dir: &Path) -> Result<Settings, String> {
     Ok(Settings {
         repos: repos_settings(&config.repos, home)?,
         dotfiles: DotfilesSettings {
             repo: absolute("dotfiles.repo", &config.dotfiles.repo, home)?,
+            ignore_file: config_dir.join(HOME_IGNORE),
         },
         software: SoftwareSettings {
-            repo: absolute("software.repo", &config.software.repo, home)?,
+            brewfile: absolute("software.brewfile", &config.software.brewfile, home)?,
+            apps_ignore: config_dir.join(APPS_IGNORE),
             app_dirs: config
                 .software
                 .app_dirs
@@ -278,6 +299,10 @@ mod tests {
         Path::new(HOME)
     }
 
+    fn config_dir() -> &'static Path {
+        Path::new("/Users/t/.config/drift")
+    }
+
     #[test]
     fn locate_prefers_the_flag_then_xdg_then_home() {
         let flag = Path::new("/tmp/drift.toml");
@@ -331,7 +356,7 @@ mod tests {
     fn empty_file_gives_the_spec_defaults() {
         let config = parse("").unwrap();
         assert_eq!(
-            settings(&config, home()),
+            settings(&config, home(), config_dir()),
             Ok(Settings {
                 repos: ReposSettings {
                     roots: vec!["/Users/t/code".into()],
@@ -341,9 +366,11 @@ mod tests {
                 },
                 dotfiles: DotfilesSettings {
                     repo: "/Users/t/code/tstapleton/dotfiles".into(),
+                    ignore_file: "/Users/t/.config/drift/home.ignore".into(),
                 },
                 software: SoftwareSettings {
-                    repo: "/Users/t/code/tstapleton/dotfiles".into(),
+                    brewfile: "/Users/t/code/tstapleton/dotfiles/Brewfile".into(),
+                    apps_ignore: "/Users/t/.config/drift/apps.ignore".into(),
                     app_dirs: vec!["/Applications".into(), "/Users/t/Applications".into()],
                 },
             })
@@ -365,11 +392,11 @@ max_listed = 5
 repo = "~/code/tstapleton/dotfiles"
 
 [software]
-repo = "~/code/tstapleton/dotfiles"
+brewfile = "~/code/tstapleton/dotfiles/Brewfile"
 app_dirs = ["/Applications", "~/Applications"]
 "#;
         let config = parse(text).unwrap();
-        let settings = settings(&config, home()).unwrap().repos;
+        let settings = settings(&config, home(), config_dir()).unwrap().repos;
         assert_eq!(settings.roots, [PathBuf::from("/Users/t/code")]);
         assert_eq!(
             settings.exclude,
@@ -381,7 +408,7 @@ app_dirs = ["/Applications", "~/Applications"]
     fn partial_table_keeps_defaults_for_the_rest() {
         let config =
             parse("[repos]\nmax_listed = 2\nroots = [\"/srv/code\", \"~/work\"]\n").unwrap();
-        let settings = settings(&config, home()).unwrap().repos;
+        let settings = settings(&config, home(), config_dir()).unwrap().repos;
         assert_eq!(settings.max_listed, 2);
         assert_eq!(settings.workers, 8);
         assert_eq!(
@@ -400,6 +427,7 @@ app_dirs = ["/Applications", "~/Applications"]
             "[repos]\nfetch_concurrency = -1\n",
             "[dotfiles]\nhome = \"~\"\n",
             "[software]\napp_dirs = \"/Applications\"\n",
+            "[software]\nrepo = \"~/dots\"\n",
         ] {
             assert!(parse(text).is_err(), "accepted {text:?}");
         }
@@ -441,24 +469,41 @@ app_dirs = ["/Applications", "~/Applications"]
     }
 
     #[test]
+    fn ignore_files_sit_next_to_the_config_file_even_when_it_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let location = Location {
+            path: dir.path().join("drift.toml"),
+            required: false,
+        };
+
+        let loaded = load(&location, home()).unwrap();
+
+        assert_eq!(loaded.dotfiles.ignore_file, dir.path().join("home.ignore"));
+        assert_eq!(loaded.software.apps_ignore, dir.path().join("apps.ignore"));
+    }
+
+    #[test]
     fn dotfiles_and_software_paths_expand_and_must_be_absolute() {
         let config = parse(
-            "[dotfiles]\nrepo = \"/srv/dots\"\n[software]\nrepo = \"~/dots\"\napp_dirs = []\n",
+            "[dotfiles]\nrepo = \"/srv/dots\"\n[software]\nbrewfile = \"~/dots/Brewfile\"\napp_dirs = []\n",
         )
         .unwrap();
-        let loaded = settings(&config, home()).unwrap();
+        let loaded = settings(&config, home(), config_dir()).unwrap();
         assert_eq!(loaded.dotfiles.repo, PathBuf::from("/srv/dots"));
-        assert_eq!(loaded.software.repo, PathBuf::from("/Users/t/dots"));
+        assert_eq!(
+            loaded.software.brewfile,
+            PathBuf::from("/Users/t/dots/Brewfile")
+        );
         assert_eq!(loaded.software.app_dirs, Vec::<PathBuf>::new());
 
         let config = parse("[dotfiles]\nrepo = \"dots\"\n").unwrap();
         assert_eq!(
-            settings(&config, home()).unwrap_err(),
+            settings(&config, home(), config_dir()).unwrap_err(),
             "dotfiles.repo \"dots\" must be an absolute path or start with ~/"
         );
         let config = parse("[software]\napp_dirs = [\"Apps\"]\n").unwrap();
         assert_eq!(
-            settings(&config, home()).unwrap_err(),
+            settings(&config, home(), config_dir()).unwrap_err(),
             "software.app_dirs entry \"Apps\" must be an absolute path or start with ~/"
         );
     }

@@ -14,7 +14,7 @@ drift is built around subcommands, one per kind of check:
 
 - `drift repos` compares git repos with their remotes.
 - `drift dotfiles` compares the dotfiles repo's `home/` folder with `~`.
-- `drift software` compares the dotfiles repo's `Brewfile` and `macos/apps.txt` with installed brew packages and apps.
+- `drift software` compares the dotfiles repo's `Brewfile` with installed brew packages, and lists apps that nothing accounts for.
 
 `dotfiles` and `software` replace the `dotfiles status` script in the dotfiles repo, minus its backups section and `--save`.
 
@@ -29,7 +29,8 @@ drift is built around subcommands, one per kind of check:
 | Git access | shell out to the `git` CLI |
 | Command shape | subcommands: `repos`, `dotfiles`, `software` |
 | Bare `drift` | runs every check |
-| Dotfiles repo | a working tree with `home/`, `home-ignore.txt`, `Brewfile`, and `macos/apps.txt`; `~/code/tstapleton/dotfiles` by default |
+| Dotfiles repo | a working tree with `home/` and `Brewfile`; `~/code/tstapleton/dotfiles` by default |
+| Ignore lists | `home.ignore` and `apps.ignore` next to the config file (`~/.config/drift/`), not in the dotfiles repo. Plain names, like git's `~/.config/git/ignore`; the dotted `.gitignore` style is for files in a project root. The dotfiles repo can track them under `home/.config/drift/` like any other config |
 | Local-only for dotfiles and software | "not tracked" (on this machine, not in the repo) counts. "Not applied" (in the repo, not on this machine) is shown but doesn't, like `behind` for repos |
 | Snapshots (`dotfiles status --save`) | dropped; `drift --json` gives the same lists |
 | Backup files (`.bak`) | no separate group; they're listed like any other untracked dotfile |
@@ -67,14 +68,14 @@ drift is built around subcommands, one per kind of check:
 
 ## Goals (`drift dotfiles`)
 
-- List dotfiles under `~` that aren't in the dotfiles repo and that `home-ignore.txt` doesn't list (not tracked).
+- List dotfiles under `~` that aren't in the dotfiles repo and that `home.ignore` doesn't list (not tracked).
 - List files in `home/` whose link under `~` is missing or points elsewhere (not applied).
 - Treat a real file where the repo's link should be as not tracked: its content may differ from the repo's.
 
 ## Goals (`drift software`)
 
 - List formulae installed on request and casks installed that the Brewfile doesn't list (not tracked), with the `brew bundle add` commands that would add them.
-- List `.app` bundles that no Brewfile cask, Brewfile `mas` entry, or `apps.txt` line covers (not tracked). Apple's apps are skipped; App Store apps are marked.
+- List `.app` bundles that no Brewfile cask or Brewfile `mas` entry covers and that `apps.ignore` doesn't list (not tracked). Apple's apps are skipped; App Store apps are marked.
 - List Brewfile formulae and casks that aren't installed (not applied).
 
 ## Non-goals
@@ -117,7 +118,8 @@ Why build: most tools find repos by looking for a `.git` directory, which misses
 - **Owner**: the first path segment under the root.
 - **Repo**: one git repository at `<root>/<owner>/<repo>`. Either a normal clone or a bare repo.
 - **Worktree**: a checked-out working directory. A normal clone has one worktree. A bare repo holds its worktrees as subdirectories, including one for the default branch.
-- **Dotfiles repo**: the working tree of the repo that holds `home/` (mirrors `~`, linked file by file), `home-ignore.txt`, `Brewfile`, and `macos/apps.txt`.
+- **Dotfiles repo**: the working tree of the repo that holds `home/` (mirrors `~`, linked file by file) and `Brewfile`.
+- **Ignore file**: `home.ignore` or `apps.ignore` in the config file's folder. One glob per line; `#` starts a comment, including after a glob. `*` and `?` stay within one path segment; `**` crosses segments. A missing file ignores nothing.
 - **Not tracked**: on this machine, not in the dotfiles repo. Local-only.
 - **Not applied**: in the dotfiles repo, not on this machine. Not local-only; the dotfiles repo's `install.sh` fixes it.
 
@@ -177,7 +179,7 @@ Each file in `<repo>/home/` (except `.DS_Store`) should be a symlink at the same
 Then drift walks `~` for what the repo doesn't have:
 
 - At the top of `~`, only names starting with `.` count.
-- A path that matches a glob in `home-ignore.txt` is skipped. Globs are relative to `~`, one per line, `#` starts a comment. `*` and `?` stay within one path segment; `**` crosses segments. A missing `home-ignore.txt` ignores nothing.
+- A path that matches a glob in `home.ignore` is skipped. Globs are relative to `~`.
 - drift goes into a folder only when `home/` has the same folder, so `~/.config` is listed by what's inside it. Any other folder is listed whole (`~/.aws/`), and only if something inside it isn't ignored, like git.
 - A path whose file is in `home/` is covered by the link check above.
 - A symlink that points into the dotfiles repo is tracked, such as a whole linked folder. Any other symlink is listed.
@@ -202,14 +204,17 @@ Formulae and casks compare by short name, so `oven-sh/bun/bun` and `bun` match.
 Apps are the `.app` bundles directly in each `app_dirs` folder (`/Applications` and `~/Applications` by default). An app is covered, in this order, when:
 
 1. a Brewfile cask installs it (by `.app` name)
-2. its bundle ID (`plutil`) starts with `com.apple.`: it came with macOS
-3. it has an App Store receipt and its App Store ID (Spotlight's `kMDItemAppStoreAdamID`, through `mdls`) matches a Brewfile `mas ... id:`
-4. its name matches a Brewfile `mas` name loosely (lowercase letters and digits only, so `Things` matches `Things3.app`), for apps Spotlight has no ID for
-5. `macos/apps.txt` lists it: each line starts with the app's file name, then where to get it
+2. a glob in `apps.ignore` matches its `.app` name, such as an app installed by hand. A comment after the glob can say where to get it:
+   ```
+   Festivitas.app    # https://festivitas.app/
+   ```
+3. its bundle ID (`plutil`) starts with `com.apple.`: it came with macOS
+4. it has an App Store receipt and its App Store ID (Spotlight's `kMDItemAppStoreAdamID`, through `mdls`) matches a Brewfile `mas ... id:`
+5. its name matches a Brewfile `mas` name loosely (lowercase letters and digits only, so `Things` matches `Things3.app`), for apps Spotlight has no ID for
 
 An uncovered app with an App Store receipt is marked "App Store".
 
-Brew missing, a brew command failing, or a missing Brewfile is an error. A missing `apps.txt` or app folder is empty.
+Brew missing, a brew command failing, or a missing Brewfile is an error. A missing `apps.ignore` or app folder is empty.
 
 ## Status per worktree
 
@@ -302,7 +307,7 @@ drift repos dotfiles               # repo name, any owner
 drift repos tstapleton notes       # several filters: repos matching any
 drift repos --json
 drift dotfiles                     # dotfiles repo's home/ vs ~
-drift software                     # Brewfile and apps.txt vs what's installed
+drift software                     # Brewfile vs what's installed, plus unknown apps
 drift                              # every check
 drift --help
 drift --version
@@ -337,7 +342,7 @@ max_listed = 5
 repo = "~/code/tstapleton/dotfiles"
 
 [software]
-repo = "~/code/tstapleton/dotfiles"
+brewfile = "~/code/tstapleton/dotfiles/Brewfile"
 app_dirs = ["/Applications", "~/Applications"]
 ```
 
@@ -349,7 +354,8 @@ Unknown keys are an error (`#[serde(deny_unknown_fields)]`), so typos don't pass
 - `roots` entries must be absolute or start with `~/`; a leading `~` is the only expansion. `roots` can't be empty.
 - `exclude` takes the same forms as filters (owner, repo name, `owner/repo`). Excluded repos are skipped before filters and fetching, so a filter can't select them.
 - `fetch_concurrency` must be at least 1. It bounds the whole scan (discovery, fetch, and status), not only fetching. The `software` check uses it for its per-app lookups too.
-- `repo` and `app_dirs` entries follow the same path rules as `roots`.
+- `repo`, `brewfile`, and `app_dirs` entries follow the same path rules as `roots`.
+- The ignore files, `home.ignore` and `apps.ignore`, are read from the folder that holds the config file (also with `--config`), whether or not the config file exists.
 
 ## Performance
 
@@ -438,7 +444,7 @@ string_slice = "warn"
 | Dependency audit | `cargo deny` | `npm audit` + license checker |
 | Install | `cargo install --git` / Brewfile `cargo` entry | `npm install -g` from a git URL |
 
-Likely crates: `clap` (CLI args and subcommands), `serde` + `toml` (config), `serde_json` (`--json` and `brew info` output), `globset` (`home-ignore.txt` globs), `anyhow` / `thiserror` (errors), `anstream` / `owo-colors` (color), `rayon` or `std::thread` (parallelism), `tempfile` (test fixtures).
+Likely crates: `clap` (CLI args and subcommands), `serde` + `toml` (config), `serde_json` (`--json` and `brew info` output), `globset` (ignore file globs), `anyhow` / `thiserror` (errors), `anstream` / `owo-colors` (color), `rayon` or `std::thread` (parallelism), `tempfile` (test fixtures).
 
 CI runs `fmt --check`, `clippy --all-targets -D warnings`, `nextest`, and `deny`.
 

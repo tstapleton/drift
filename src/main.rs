@@ -75,7 +75,7 @@ enum Command {
     #[command(after_help = EXIT_CODES)]
     Dotfiles,
 
-    /// Compare the Brewfile and apps.txt with installed packages and apps.
+    /// Compare the Brewfile with installed packages, and list unknown apps.
     #[command(after_help = EXIT_CODES)]
     Software,
 }
@@ -307,14 +307,23 @@ fn repos(settings: &Settings, filters: &[Pattern]) -> Result<Vec<RepoReport>, Ap
 }
 
 fn check_dotfiles(settings: &DotfilesSettings, home: &Path) -> Result<DotfilesReport, AppError> {
-    Ok(dotfiles::check(&settings.repo, home)?)
+    Ok(dotfiles::check(
+        &settings.repo,
+        home,
+        &settings.ignore_file,
+    )?)
 }
 
 fn check_software(settings: &Settings) -> Result<SoftwareReport, AppError> {
-    let SoftwareSettings { repo, app_dirs } = &settings.software;
+    let SoftwareSettings {
+        brewfile,
+        apps_ignore,
+        app_dirs,
+    } = &settings.software;
     Ok(software::check(
         &SystemRunner,
-        repo,
+        brewfile,
+        apps_ignore,
         app_dirs,
         settings.repos.workers,
     )?)
