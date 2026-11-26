@@ -171,7 +171,7 @@ tstapleton
     zed                            uncommitted, untracked     4h ago
       ? notes/scratch.md
       ? tmp.log
-    old-brew-cleanup               upstream gone, unpushed 2  3w ago
+    old-brew-cleanup               unpushed 2, upstream gone  3w ago
       a1b2c3d drop mas entries
       d4e5f6a move Brewfile
   notes                            fetch failed (offline)
@@ -179,6 +179,7 @@ tstapleton
       9f8e7d6 add todo
 ```
 
+- States are listed in priority order, so the first one names the color.
 - `*` marks the default branch.
 - Clean worktrees are shown.
 - Untracked files and unpushed commits are listed under the worktree, capped (for example 5, then "+12 more").

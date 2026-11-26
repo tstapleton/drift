@@ -1,0 +1,17 @@
+---
+source: src/output.rs
+assertion_line: 485
+expression: text
+---
+␛[1mtstapleton␛[0m
+  dotfiles            ␛[33mstash 1␛[0m
+    main *            ␛[32mclean␛[0m                      ␛[2m2d ago␛[0m
+    zed               ␛[33muncommitted, untracked␛[0m     ␛[2m4h ago␛[0m
+      ␛[2m? notes/scratch.md␛[0m
+      ␛[2m? tmp.log␛[0m
+    old-brew-cleanup  ␛[35munpushed 2, upstream gone␛[0m  ␛[2m3w ago␛[0m
+      ␛[2ma1b2c3d drop mas entries␛[0m
+      ␛[2md4e5f6a move Brewfile␛[0m
+  notes               ␛[31mfetch failed (offline)␛[0m
+    main *            ␛[35munpushed 1␛[0m                 ␛[2m1h ago␛[0m
+      ␛[2m9f8e7d6 add todo␛[0m

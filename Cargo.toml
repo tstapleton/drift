@@ -9,11 +9,14 @@ repository = "https://github.com/tstapleton/drift"
 publish = false
 
 [dependencies]
+anstream = "1.0.0"
+anstyle = "1.0.14"
 clap = { version = "4.6.10", features = ["derive"] }
 thiserror = "2.0.21"
 
 [dev-dependencies]
 assert_cmd = "2.2.2"
+insta = "1.49.0"
 tempfile = "3.27.0"
 
 [profile.release]

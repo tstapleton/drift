@@ -1,0 +1,16 @@
+---
+source: src/output.rs
+expression: "plain(&render(&spec_example(), &options()))"
+---
+tstapleton
+  dotfiles            stash 1
+    main *            clean                      2d ago
+    zed               uncommitted, untracked     4h ago
+      ? notes/scratch.md
+      ? tmp.log
+    old-brew-cleanup  unpushed 2, upstream gone  3w ago
+      a1b2c3d drop mas entries
+      d4e5f6a move Brewfile
+  notes               fetch failed (offline)
+    main *            unpushed 1                 1h ago
+      9f8e7d6 add todo

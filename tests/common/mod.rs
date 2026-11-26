@@ -3,7 +3,7 @@
 //! Layout inside the temp dir:
 //!
 //! ```text
-//! root/<owner>/<repo>    what drift scans: normal clones and bare repos
+//! code/<owner>/<repo>    what drift scans: normal clones and bare repos
 //! remotes/<name>.git     local bare repos that stand in for GitHub
 //! scratch/               throwaway clones used to seed and change remotes
 //! gitconfig              the only git config the tests see
@@ -46,7 +46,7 @@ impl Fixture {
             .prefix("drift-test-")
             .tempdir()
             .unwrap();
-        for sub in ["root", "remotes", "scratch"] {
+        for sub in ["code", "remotes", "scratch"] {
             std::fs::create_dir(dir.path().join(sub)).unwrap();
         }
         std::fs::write(dir.path().join("gitconfig"), GITCONFIG).unwrap();
@@ -55,10 +55,17 @@ impl Fixture {
 
     /// The directory drift scans.
     pub fn root(&self) -> PathBuf {
-        self.dir.path().join("root")
+        self.dir.path().join("code")
     }
 
-    fn env(&self) -> [(&'static str, PathBuf); 2] {
+    /// A home directory whose `code` directory is [`Fixture::root`], for
+    /// running the drift binary with `HOME` pointed here.
+    pub fn home(&self) -> PathBuf {
+        self.dir.path().to_path_buf()
+    }
+
+    /// The environment that isolates git from the user's own config.
+    pub fn env(&self) -> [(&'static str, PathBuf); 2] {
         [
             ("GIT_CONFIG_GLOBAL", self.dir.path().join("gitconfig")),
             ("GIT_CONFIG_NOSYSTEM", PathBuf::from("1")),

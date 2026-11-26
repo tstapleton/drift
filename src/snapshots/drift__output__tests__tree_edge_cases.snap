@@ -1,0 +1,27 @@
+---
+source: src/output.rs
+assertion_line: 477
+expression: "plain(&render(&edge_cases(), &options()))"
+---
+acme
+  service
+    main *    conflict, untracked, unpushed 6, behind 3  3mo ago
+      ? file1.txt
+      ? file2.txt
+      ? file3.txt
+      ? file4.txt
+      ? file5.txt
+      +2 more
+      1111111 commit 1
+      2222222 commit 2
+      3333333 commit 3
+      4444444 commit 4
+      5555555 commit 5
+      +1 more
+    spike     detached                                   2y ago
+    gone      directory gone
+    new       no upstream
+zoë
+  no-default
+    main      clean                                      just now
+  private     fetch failed (auth), stash 2
