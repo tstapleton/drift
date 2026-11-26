@@ -18,6 +18,8 @@ drift is built around subcommands, one per kind of check:
 
 `dotfiles` and `software` replace the `dotfiles status` script in the dotfiles repo, minus its backups section and `--save`.
 
+One command acts on what a check found: `drift dotfiles adopt <path>...` moves files from `~` into the dotfiles repo and links them back, replacing the dotfiles repo's `bin/adopt` script. It's the only part of drift that changes anything.
+
 ## Decisions so far
 
 | Topic | Decision |
@@ -27,7 +29,8 @@ drift is built around subcommands, one per kind of check:
 | Repo | its own public repo; personal use only |
 | Install | `cargo install --git`, listed in the dotfiles Brewfile as a `cargo` entry; no release pipeline |
 | Git access | shell out to the `git` CLI |
-| Command shape | subcommands: `repos`, `dotfiles`, `software` |
+| Command shape | subcommands: `repos`, `dotfiles`, `software`; actions sit under the check they fix (`drift dotfiles adopt`) |
+| Changing things | only `drift dotfiles adopt`, which moves files into the dotfiles repo and links them back, after asking. It runs no git commands; committing is up to you |
 | Bare `drift` | runs every check |
 | Dotfiles repo | a working tree with `home/` and `Brewfile`; `~/code/tstapleton/dotfiles` by default |
 | Ignore lists | `home.ignore` and `apps.ignore` next to the config file (`~/.config/drift/`), not in the dotfiles repo. Plain names, like git's `~/.config/git/ignore`; the dotted `.gitignore` style is for files in a project root. The dotfiles repo can track them under `home/.config/drift/` like any other config |
@@ -71,6 +74,7 @@ drift is built around subcommands, one per kind of check:
 - List dotfiles under `~` that aren't in the dotfiles repo and that `home.ignore` doesn't list (not tracked).
 - List files in `home/` whose link under `~` is missing or points elsewhere (not applied).
 - Treat a real file where the repo's link should be as not tracked: its content may differ from the repo's.
+- Adopt files into the repo with `drift dotfiles adopt`, and print the command that adopts what's not tracked.
 
 ## Goals (`drift software`)
 
@@ -80,7 +84,7 @@ drift is built around subcommands, one per kind of check:
 
 ## Non-goals
 
-- Running commands that change state. drift reads; it never commits, pushes, pulls, rebases, or deletes. The one exception is `git fetch`, which updates remote-tracking refs (see Fetching). It never links, installs, or uninstalls either: the dotfiles repo's `install.sh` and `brew bundle` do that.
+- Running commands that change state. drift reads; it never commits, pushes, pulls, rebases, or deletes. The one git exception is `git fetch`, which updates remote-tracking refs (see Fetching). The one file exception is `drift dotfiles adopt` (see Adopt). It never applies links from the repo, installs, or uninstalls: the dotfiles repo's `install.sh` and `brew bundle` do that.
 - Acting as a general multi-repo command runner (mani, gita, and myrepos already do that).
 - Being a git UI or a diff viewer.
 - Comparing two machines. drift compares this machine with the remotes and the dotfiles repo, nothing else.
@@ -185,6 +189,21 @@ Then drift walks `~` for what the repo doesn't have:
 - A symlink that points into the dotfiles repo is tracked, such as a whole linked folder. Any other symlink is listed.
 - A folder drift can't read is an error, not a silent skip, so nothing local-only is missed. Give the terminal Full Disk Access if that happens under `~`.
 
+## Adopt
+
+`drift dotfiles adopt <path>...` moves each file to the same place under `<repo>/home/` and links it back, so `~/.config/ghostty/config` becomes `<repo>/home/.config/ghostty/config`.
+
+- A relative path is taken from the current folder.
+- A folder is adopted file by file. The folder itself stays a real folder under `~`, and each file inside becomes a symlink.
+- Skipped with a `skip:` line on stderr: a path that doesn't exist, isn't inside `~`, matches `home.ignore` (or sits in a folder that does), already exists in the repo, or is a symlink pointing outside the repo.
+- Left alone without a message: `.DS_Store` files, ignored paths inside a folder being adopted, and symlinks into the repo (already adopted).
+- It prints what it will move and asks `[y/N]` on stdin before changing anything. Anything but `y` or `yes` cancels.
+- It creates folders under `<repo>/home/` as needed, then moves each file and links it back. If one fails, it stops; files already moved stay adopted.
+- It runs no git commands.
+- Exit code: 0 when everything named was adopted (or already was), 1 when something was skipped or the answer was no, 2 on error. `--json` is an error.
+
+`drift dotfiles` ends its "not tracked" list with the adopt command for everything in it except files in the way of a link, which the repo already has. Paths that need it are quoted after the `~/`.
+
 ## Software
 
 From brew, run at the same time with `HOMEBREW_NO_AUTO_UPDATE=1`:
@@ -270,6 +289,7 @@ tstapleton
 not tracked
   ~/.aws/
   ~/.gitconfig  file in the way of the repo's link
+  to add: drift dotfiles adopt ~/.aws
 not applied
   ~/.vimrc      missing link
   ~/.zshrc      links to ~/old/.zshrc
@@ -307,6 +327,7 @@ drift repos dotfiles               # repo name, any owner
 drift repos tstapleton notes       # several filters: repos matching any
 drift repos --json
 drift dotfiles                     # dotfiles repo's home/ vs ~
+drift dotfiles adopt ~/.npmrc      # move into the repo and link back
 drift software                     # Brewfile vs what's installed, plus unknown apps
 drift                              # every check
 drift --help
@@ -318,10 +339,10 @@ Filters match exactly. A filter that matches no repo is an error (exit 2), so a 
 Rules that apply to every subcommand, so later ones fit without changes:
 
 - Global flags: `--json`, `--color <auto|always|never>`, `--config <path>`.
-- One exit code contract: 0 nothing local-only, 1 local-only work found, 2 error.
+- One exit code contract for checks: 0 nothing local-only, 1 local-only work found, 2 error. Actions define their own 0 and 1; 2 is always an error.
 - One config file, with a table per subcommand.
 - One JSON envelope: `{ "version": 1, "command": "repos", "data": ... }`, so scripts can tell which check produced it and the schema can change safely.
-- Subcommands are nouns for what is being checked (`repos`), not verbs.
+- Subcommands are nouns for what is being checked (`repos`), not verbs. An action is a verb under the check it fixes (`dotfiles adopt`); with no action, the noun runs its check.
 
 Bare `drift` runs every check at the same time and prints them in a fixed order. Its exit code is the highest of the checks' exit codes. With `--json`, it prints one envelope per check in an array. A check that fails prints its error to stderr; the others still print, and the exit code is 2.
 
@@ -425,7 +446,7 @@ string_slice = "warn"
 - Integration tests build real repos in temp directories: normal clone, bare repo with worktrees, detached HEAD, deleted upstream, never-pushed branch, stash, conflict, unicode paths, prunable worktree, and a local bare "remote" so push and pull states can be produced without a network.
 - Snapshot tests (`insta`) for the tree and JSON output.
 - Relative time takes an injected clock so tests are stable.
-- The `dotfiles` check is tested against temp folders standing in for the repo and `~`.
+- The `dotfiles` check and `adopt` are tested against temp folders standing in for the repo and `~`.
 - The `software` check runs `brew`, `plutil`, and `mdls` through a trait; unit tests answer from a table, and CLI tests put a fake `brew` script first on `PATH`. Tests never read the real `/Applications` or brew.
 
 ## Development tooling

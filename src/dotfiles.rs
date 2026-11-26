@@ -232,14 +232,14 @@ fn repo_files(repo_home: &Path, dir: &Path) -> Result<Vec<PathBuf>, DotfilesErro
 
 /// What's at a path, without following a symlink at the end of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     Missing,
     File,
     Dir,
     Symlink,
 }
 
-fn kind_of(path: &Path) -> Result<Kind, DotfilesError> {
+pub(crate) fn kind_of(path: &Path) -> Result<Kind, DotfilesError> {
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.is_symlink() => Ok(Kind::Symlink),
         Ok(meta) if meta.is_dir() => Ok(Kind::Dir),
@@ -261,7 +261,7 @@ fn kind_of(path: &Path) -> Result<Kind, DotfilesError> {
 }
 
 /// Names in a folder, sorted.
-fn list(dir: &Path) -> Result<Vec<std::ffi::OsString>, DotfilesError> {
+pub(crate) fn list(dir: &Path) -> Result<Vec<std::ffi::OsString>, DotfilesError> {
     let io_error = |source| DotfilesError::Io {
         path: dir.to_path_buf(),
         source,
@@ -276,7 +276,7 @@ fn list(dir: &Path) -> Result<Vec<std::ffi::OsString>, DotfilesError> {
 }
 
 /// Where a symlink points, made absolute against the link's folder.
-fn link_target(link: &Path) -> Result<PathBuf, DotfilesError> {
+pub(crate) fn link_target(link: &Path) -> Result<PathBuf, DotfilesError> {
     let target = std::fs::read_link(link).map_err(|source| DotfilesError::Io {
         path: link.to_path_buf(),
         source,
@@ -301,7 +301,7 @@ fn points_to(link: &Path, expected: &Path) -> Result<bool, DotfilesError> {
 }
 
 /// True when the symlink at `link` leads somewhere inside `dir`.
-fn points_into(link: &Path, dir: &Path) -> Result<bool, DotfilesError> {
+pub(crate) fn points_into(link: &Path, dir: &Path) -> Result<bool, DotfilesError> {
     if link_target(link)?.starts_with(dir) {
         return Ok(true);
     }

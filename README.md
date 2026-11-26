@@ -5,7 +5,7 @@ Shows what exists on this machine but nowhere else: local git work across every 
 Run it before switching machines, deleting a worktree, or wiping a laptop. It has three checks:
 
 - `drift repos` lists uncommitted edits, untracked files, unpushed commits, stashes, and branches whose upstream is gone. It works with normal clones and with bare repos that hold worktrees ([worktrunk's layout](https://worktrunk.dev/tips-patterns/#bare-repository-layout)), mixed in the same directory.
-- `drift dotfiles` compares the dotfiles repo's `home/` folder with `~`.
+- `drift dotfiles` compares the dotfiles repo's `home/` folder with `~`. `drift dotfiles adopt` moves files into the repo and links them back.
 - `drift software` compares the dotfiles repo's `Brewfile` with installed brew packages, and lists apps that nothing accounts for.
 
 ```
@@ -25,7 +25,7 @@ tstapleton
 
 `*` marks the default branch. A worktree can have several states; the first one sets its color.
 
-drift only reads. The one exception is `git fetch --prune`, which runs on every repo so remote state is current. It only updates remote-tracking refs: local tags are kept, and no `FETCH_HEAD` or background maintenance is written. drift never links files or installs anything; that's the dotfiles repo's `install.sh` and `brew bundle`.
+drift only reads, with two exceptions. `git fetch --prune` runs on every repo so remote state is current; it only updates remote-tracking refs: local tags are kept, and no `FETCH_HEAD` or background maintenance is written. `drift dotfiles adopt` moves the files you name into the dotfiles repo, after asking. drift never applies the repo's links or installs anything; that's the dotfiles repo's `install.sh` and `brew bundle`.
 
 ## Install
 
@@ -52,6 +52,7 @@ drift repos dotfiles               # a repo name, any owner
 drift repos tstapleton/dotfiles    # one repo
 drift repos --json                 # for scripts
 drift dotfiles                     # dotfiles repo's home/ vs ~
+drift dotfiles adopt ~/.npmrc      # move into the repo and link back
 drift software                     # Brewfile vs what's installed, plus unknown apps
 ```
 
@@ -100,11 +101,22 @@ Both print two lists, or `clean`:
 not tracked
   ~/.aws/
   ~/.gitconfig  file in the way of the repo's link
+  to add: drift dotfiles adopt ~/.aws
 not applied
   ~/.vimrc      missing link
 ```
 
 `drift dotfiles` expects each file in `<repo>/home/` to be symlinked at the same path under `~`. It walks `~` for dotfiles the repo doesn't have, skipping globs listed in `home.ignore` (see Config). It goes into a folder only when `home/` has the same folder, so `~/.config` is listed by what's inside it. A real file where a link should be counts as not tracked, since it may hold changes.
+
+### Adopt
+
+Review a file first, then adopt it:
+
+```sh
+drift dotfiles adopt ~/.config/ghostty/config
+```
+
+`adopt` moves the file to the same place under `<repo>/home/` and links it back. Give it a folder and it adopts each file inside, leaving the folder itself in place. It shows what it will move and asks before it changes anything. It skips `.DS_Store` files, paths in `home.ignore`, files already in the repo, and symlinks that point outside the repo. It doesn't commit; that's up to you. Exit code 0 means everything was adopted, 1 means something was skipped or you said no.
 
 ```
 not tracked
@@ -219,6 +231,7 @@ Tests build real git repos in temp directories, including a local bare repo as t
 | `src/status.rs` | per-worktree status and state classification |
 | `src/repos.rs` | the `repos` check: discover, filter, fetch, status |
 | `src/dotfiles.rs` | the `dotfiles` check: links and untracked dotfiles |
+| `src/adopt.rs` | `dotfiles adopt`: plans, then moves files into the repo and links them back |
 | `src/software.rs` | the `software` check: brew and apps, plus the runner for `brew`, `plutil`, `mdls` |
 | `src/lines.rs` | reads ignore files and other line-based lists |
 | `src/pool.rs` | bounded worker pool |

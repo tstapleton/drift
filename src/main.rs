@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anstream::ColorChoice;
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use drift::adopt::{self, AdoptError};
 use drift::config::{self, ConfigError, DotfilesSettings, Settings, SoftwareSettings};
 use drift::dotfiles::{self, DotfilesError, DotfilesReport};
 use drift::filter::Pattern;
@@ -27,6 +28,12 @@ const EXIT_CODES: &str = "\
 Exit codes:
   0  nothing exists only on this machine
   1  local-only work found
+  2  error";
+
+const ADOPT_EXIT_CODES: &str = "\
+Exit codes:
+  0  everything named was adopted (or already was)
+  1  something was skipped, or the answer was no
   2  error";
 
 /// Show what exists on this machine but not on the remote or in the
@@ -73,11 +80,33 @@ enum Command {
 
     /// Compare the dotfiles repo's home/ folder with ~, both ways.
     #[command(after_help = EXIT_CODES)]
-    Dotfiles,
+    Dotfiles(DotfilesArgs),
 
     /// Compare the Brewfile with installed packages, and list unknown apps.
     #[command(after_help = EXIT_CODES)]
     Software,
+}
+
+#[derive(Debug, Args)]
+struct DotfilesArgs {
+    #[command(subcommand)]
+    command: Option<DotfilesCommand>,
+}
+
+#[derive(Debug, Subcommand)]
+enum DotfilesCommand {
+    /// Move files from ~ into the dotfiles repo's home/ folder and link
+    /// them back. Shows what it will move and asks first.
+    #[command(after_help = ADOPT_EXIT_CODES)]
+    Adopt(AdoptArgs),
+}
+
+#[derive(Debug, Args)]
+struct AdoptArgs {
+    /// Files or folders under ~. A folder is adopted file by file and
+    /// stays a real folder.
+    #[arg(value_name = "PATH", required = true)]
+    paths: Vec<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -92,6 +121,8 @@ struct ReposArgs {
 enum Outcome {
     Clear,
     LocalOnly,
+    /// `adopt` skipped something or was cancelled.
+    Incomplete,
     /// A check failed after others had printed (bare `drift` only).
     Failed,
 }
@@ -117,13 +148,16 @@ fn main() -> ExitCode {
 
     let result = match &cli.command {
         Some(Command::Repos(args)) => run_repos(&cli, &args.filters),
-        Some(Command::Dotfiles) => run_dotfiles(&cli),
+        Some(Command::Dotfiles(DotfilesArgs {
+            command: Some(DotfilesCommand::Adopt(args)),
+        })) => run_adopt(&cli, &args.paths),
+        Some(Command::Dotfiles(_)) => run_dotfiles(&cli),
         Some(Command::Software) => run_software(&cli),
         None => run_all(&cli),
     };
     match result {
         Ok(Outcome::Clear) => ExitCode::SUCCESS,
-        Ok(Outcome::LocalOnly) => ExitCode::from(1),
+        Ok(Outcome::LocalOnly | Outcome::Incomplete) => ExitCode::from(1),
         Ok(Outcome::Failed) => ExitCode::from(2),
         Err(err) => {
             report_error(&err);
@@ -158,6 +192,15 @@ enum AppError {
 
     #[error(transparent)]
     Software(#[from] SoftwareError),
+
+    #[error("drift dotfiles adopt has no JSON output")]
+    AdoptJson,
+
+    #[error("could not read the current folder")]
+    Cwd(#[source] io::Error),
+
+    #[error(transparent)]
+    Adopt(#[from] AdoptError),
 }
 
 /// Any check's envelope, so bare `drift --json` can print them in one
@@ -268,6 +311,50 @@ fn run_dotfiles(cli: &Cli) -> Result<Outcome, AppError> {
         print(&render_dotfiles(&report))?;
     }
     Ok(Outcome::from_local_only(report.has_local_only_work()))
+}
+
+/// `drift dotfiles adopt`: shows the plan, asks, then moves and links.
+/// Skipped paths go to stderr.
+fn run_adopt(cli: &Cli, paths: &[PathBuf]) -> Result<Outcome, AppError> {
+    if cli.json {
+        return Err(AppError::AdoptJson);
+    }
+    let (settings, home) = settings(cli)?;
+    let DotfilesSettings { repo, ignore_file } = &settings.dotfiles;
+    let cwd = std::env::current_dir().map_err(AppError::Cwd)?;
+    let plan = adopt::plan(paths, &cwd, &home, repo, ignore_file)?;
+
+    for skip in &plan.skipped {
+        anstream::eprintln!("skip: {}", adopt::describe(skip, &home));
+    }
+    let outcome = if plan.skipped.is_empty() {
+        Outcome::Clear
+    } else {
+        Outcome::Incomplete
+    };
+    if plan.files.is_empty() {
+        print("Nothing to adopt.\n")?;
+        return Ok(outcome);
+    }
+
+    let count = plan.files.len();
+    print(&adopt::render_plan(&plan.files, &home, repo))?;
+    print(&format!("Adopt {count} file(s)? [y/N] "))?;
+    if !confirmed() {
+        print("Cancelled.\n")?;
+        return Ok(Outcome::Incomplete);
+    }
+    adopt::apply(&plan.files, &home, repo)?;
+    print(&format!("Adopted {count} file(s).\n"))?;
+    Ok(outcome)
+}
+
+/// True when stdin's next line is `y` or `yes`. No answer is a no.
+fn confirmed() -> bool {
+    let mut answer = String::new();
+    // A failed read is no answer.
+    let _ = io::stdin().read_line(&mut answer);
+    matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
 }
 
 /// `drift software`.

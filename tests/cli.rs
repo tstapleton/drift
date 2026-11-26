@@ -177,8 +177,78 @@ fn dotfiles_lists_what_only_this_machine_has_and_exits_1() {
 
     assert_eq!(
         stdout,
-        "not tracked\n  ~/.npmrc\nnot applied\n  ~/.zshrc  missing link\n"
+        "not tracked\n  ~/.npmrc\n  to add: drift dotfiles adopt ~/.npmrc\n\
+         not applied\n  ~/.zshrc  missing link\n"
     );
+}
+
+#[test]
+fn adopt_moves_files_into_the_repo_and_links_them_back_after_yes() {
+    let fx = Fixture::new();
+    let config = machine(&fx, &[]);
+    let home = fx.home();
+    std::fs::write(home.join(".npmrc"), "x").unwrap();
+    std::fs::create_dir_all(home.join(".config/zed")).unwrap();
+    std::fs::write(home.join(".config/zed/settings.json"), "x").unwrap();
+
+    let output = drift_on(&fx, &config)
+        .current_dir(&home)
+        .args(["dotfiles", "adopt", ".npmrc", ".config/zed/"])
+        .arg(home.join(".nope"))
+        .write_stdin("y\n")
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "Move into ~/dots/home and link back:\n\
+         \x20 ~/.config/zed/settings.json\n\
+         \x20 ~/.npmrc\n\
+         Adopt 2 file(s)? [y/N] Adopted 2 file(s).\n"
+    );
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "skip: ~/.nope doesn't exist\n"
+    );
+    for path in [".npmrc", ".config/zed/settings.json"] {
+        let in_repo = home.join("dots/home").join(path);
+        assert_eq!(std::fs::read_link(home.join(path)).unwrap(), in_repo);
+    }
+    stdout_with_code(drift_on(&fx, &config).arg("dotfiles"), 0);
+}
+
+#[test]
+fn adopt_changes_nothing_without_yes() {
+    let fx = Fixture::new();
+    let config = machine(&fx, &[]);
+    let npmrc = fx.home().join(".npmrc");
+    std::fs::write(&npmrc, "x").unwrap();
+
+    let stdout = stdout_with_code(
+        drift_on(&fx, &config)
+            .args(["dotfiles", "adopt"])
+            .arg(&npmrc)
+            .write_stdin("n\n"),
+        1,
+    );
+
+    assert!(stdout.ends_with("[y/N] Cancelled.\n"), "{stdout}");
+    assert!(std::fs::symlink_metadata(&npmrc).unwrap().is_file());
+}
+
+#[test]
+fn adopt_has_no_json_output() {
+    let fx = Fixture::new();
+    let config = machine(&fx, &[]);
+
+    let stderr = stderr_with_code(
+        drift_on(&fx, &config).args(["dotfiles", "adopt", "--json", "x"]),
+        2,
+    );
+
+    assert_eq!(stderr, "drift: drift dotfiles adopt has no JSON output\n");
 }
 
 #[test]

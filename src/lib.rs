@@ -4,6 +4,7 @@
 //! The binary in `main.rs` is a thin wrapper; the logic lives here so
 //! integration tests can call it directly.
 
+pub mod adopt;
 pub mod config;
 pub mod discovery;
 pub mod dotfiles;

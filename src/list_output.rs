@@ -70,7 +70,34 @@ pub fn render_dotfiles(report: &DotfilesReport) -> String {
             }
         })
         .collect();
-    render(not_tracked, not_applied, &[])
+
+    // A file in the way can't be adopted: the repo already has one.
+    let adoptable: Vec<String> = report
+        .not_tracked
+        .iter()
+        .filter(|untracked| untracked.kind != UntrackedKind::InTheWay)
+        .map(|untracked| home_word(&untracked.path))
+        .collect();
+    let hints = if adoptable.is_empty() {
+        Vec::new()
+    } else {
+        vec![format!("drift dotfiles adopt {}", adoptable.join(" "))]
+    };
+    render(not_tracked, not_applied, &hints)
+}
+
+/// `~/<path>` as one shell word, quoted after the `~/` when needed so the
+/// shell still expands `~`.
+fn home_word(path: &Path) -> String {
+    let path = path.display().to_string();
+    let plain = path
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "._-+/@%,:=".contains(c));
+    if plain {
+        format!("~/{path}")
+    } else {
+        format!("~/'{}'", path.replace('\'', r"'\''"))
+    }
 }
 
 /// The `software` check: untracked formulae, casks and apps, with the
@@ -162,7 +189,7 @@ fn render(not_tracked: Vec<Item>, not_applied: Vec<Item>, hints: &[String]) -> S
 }
 
 /// `path` with `home` written as `~`.
-fn tilde(path: &Path, home: &Path) -> String {
+pub(crate) fn tilde(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
         Ok(rest) => format!("~/{}", rest.display()),
         Err(_) => path.display().to_string(),
@@ -266,6 +293,13 @@ mod tests {
             plain(&render_software(&report)),
             "not applied\n  brew \"jq\"\n  cask \"zed\"\n"
         );
+    }
+
+    #[test]
+    fn adopt_hint_quotes_paths_that_need_it() {
+        assert_eq!(home_word(Path::new(".config/zed")), "~/.config/zed");
+        assert_eq!(home_word(Path::new("My Notes")), "~/'My Notes'");
+        assert_eq!(home_word(Path::new("it's")), r"~/'it'\''s'");
     }
 
     #[test]
