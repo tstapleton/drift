@@ -4,8 +4,13 @@
 //! integration tests can call it directly.
 
 pub mod discovery;
+pub mod filter;
 pub mod git;
+pub mod json;
 pub mod output;
 pub mod pool;
 pub mod repos;
 pub mod status;
+
+#[cfg(test)]
+mod test_support;

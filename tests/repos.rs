@@ -3,11 +3,12 @@
 mod common;
 
 use common::Fixture;
+use drift::filter::Pattern;
 use drift::repos::check;
 use drift::status::{RepoReport, State};
 
 fn run(fx: &Fixture) -> Vec<RepoReport> {
-    check(&fx.git_cli(), &[fx.root()], 4).unwrap()
+    check(&fx.git_cli(), &[fx.root()], &[], 4).unwrap()
 }
 
 fn states(report: &RepoReport, branch: &str) -> Vec<State> {
@@ -124,4 +125,58 @@ fn many_repos_come_back_in_discovery_order() {
         .map(|r| format!("{}/{}", r.owner, r.name))
         .collect();
     assert_eq!(names, expected);
+}
+
+#[test]
+fn filters_select_repos_before_fetching() {
+    let fx = Fixture::new();
+    let remote = fx.remote("r");
+    fx.clone(&remote, "tstapleton", "dotfiles");
+    fx.clone(&remote, "tstapleton", "notes");
+    fx.clone(&remote, "acme", "dotfiles");
+    let skipped = fx.clone(&remote, "acme", "api");
+    let before = fx.git(&skipped, &["for-each-ref", "refs/remotes"]);
+    let other = fx.other_machine(&remote, "laptop");
+    fx.commit(&other, "x", "x", "new on remote");
+    fx.git(&other, &["push", "--quiet"]);
+
+    let names = |filters: &[&str]| -> Vec<String> {
+        let patterns: Vec<Pattern> = filters.iter().map(|f| Pattern::parse(f).unwrap()).collect();
+        check(&fx.git_cli(), &[fx.root()], &patterns, 4)
+            .unwrap()
+            .iter()
+            .map(|r| format!("{}/{}", r.owner, r.name))
+            .collect()
+    };
+
+    assert_eq!(
+        names(&["tstapleton"]),
+        ["tstapleton/dotfiles", "tstapleton/notes"]
+    );
+    assert_eq!(
+        names(&["dotfiles"]),
+        ["acme/dotfiles", "tstapleton/dotfiles"]
+    );
+    assert_eq!(
+        names(&["acme/dotfiles", "notes"]),
+        ["acme/dotfiles", "tstapleton/notes"]
+    );
+    // acme/api was never selected, so never fetched: its origin/main still
+    // points at the old commit.
+    assert_eq!(fx.git(&skipped, &["for-each-ref", "refs/remotes"]), before);
+}
+
+#[test]
+fn a_filter_that_matches_nothing_is_an_error() {
+    let fx = Fixture::new();
+    fx.clone(&fx.remote("r"), "tstapleton", "dotfiles");
+    let patterns = [
+        Pattern::parse("dotfiles").unwrap(),
+        Pattern::parse("dotfles").unwrap(),
+        Pattern::parse("x/y").unwrap(),
+    ];
+
+    let err = check(&fx.git_cli(), &[fx.root()], &patterns, 4).unwrap_err();
+
+    assert_eq!(err.to_string(), "no repo matches dotfles, x/y");
 }

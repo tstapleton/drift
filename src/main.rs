@@ -7,36 +7,85 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use clap::{Parser, Subcommand};
+use anstream::ColorChoice;
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use drift::filter::Pattern;
 use drift::git::GitCli;
+use drift::json;
 use drift::output::{RenderOptions, render};
 use drift::repos::{CheckError, DEFAULT_CONCURRENCY, check};
+use drift::status::RepoReport;
+use serde::Serialize;
+
+const EXIT_CODES: &str = "\
+Exit codes:
+  0  nothing exists only on this machine
+  1  local-only work found
+  2  error";
 
 /// Show what exists on this machine but not on the remote.
 ///
 /// With no subcommand, drift runs every check.
 #[derive(Debug, Parser)]
-#[command(version, about)]
+#[command(version, about, after_help = EXIT_CODES)]
 struct Cli {
+    /// Print JSON instead of the tree.
+    #[arg(long, global = true)]
+    json: bool,
+
+    /// When to use color.
+    #[arg(long, global = true, value_enum, value_name = "WHEN", default_value_t = ColorWhen::Auto)]
+    color: ColorWhen,
+
     #[command(subcommand)]
     command: Option<Command>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ColorWhen {
+    #[value(help = "Color when stdout is a terminal and NO_COLOR is not set")]
+    Auto,
+    Always,
+    Never,
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Check git repos and worktrees for local-only work.
-    Repos,
+    #[command(after_help = EXIT_CODES)]
+    Repos(ReposArgs),
+}
+
+#[derive(Debug, Args)]
+struct ReposArgs {
+    /// Only check these: an owner, a repo name (any owner), or owner/repo.
+    #[arg(value_name = "FILTER", value_parser = Pattern::parse)]
+    filters: Vec<Pattern>,
+}
+
+/// What a check found. Ordered so the highest one decides the exit code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Outcome {
+    Clear,
+    LocalOnly,
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    match cli.color {
+        ColorWhen::Auto => ColorChoice::Auto,
+        ColorWhen::Always => ColorChoice::Always,
+        ColorWhen::Never => ColorChoice::Never,
+    }
+    .write_global();
 
-    let result = match cli.command {
-        Some(Command::Repos) => repos(),
-        None => run_all(),
+    let result = match &cli.command {
+        Some(Command::Repos(args)) => run_repos(&args.filters, cli.json),
+        None => run_all(cli.json),
     };
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(Outcome::Clear) => ExitCode::SUCCESS,
+        Ok(Outcome::LocalOnly) => ExitCode::from(1),
         Err(err) => {
             report_error(&err);
             ExitCode::from(2)
@@ -56,29 +105,66 @@ enum AppError {
     #[error("could not write the report")]
     Write(#[source] io::Error),
 
+    #[error("could not write JSON")]
+    Json(#[source] serde_json::Error),
+
     #[error(transparent)]
     Check(#[from] CheckError),
 }
 
-/// Runs every check. Only `repos` exists so far.
-fn run_all() -> Result<(), AppError> {
-    repos()
+/// Runs every check in turn. The exit code is the highest of the checks';
+/// with `--json`, the output is an array with one envelope per check.
+/// Only `repos` exists so far.
+fn run_all(as_json: bool) -> Result<Outcome, AppError> {
+    let reports = repos(&[])?;
+    if as_json {
+        print_json(&[json::repos(&reports)])?;
+    } else {
+        print_tree(&reports)?;
+    }
+    Ok(outcome(&reports))
 }
 
-/// The `repos` check, printed as a tree.
-fn repos() -> Result<(), AppError> {
+/// `drift repos`: one envelope with `--json`, otherwise the tree.
+fn run_repos(filters: &[Pattern], as_json: bool) -> Result<Outcome, AppError> {
+    let reports = repos(filters)?;
+    if as_json {
+        print_json(&json::repos(&reports))?;
+    } else {
+        print_tree(&reports)?;
+    }
+    Ok(outcome(&reports))
+}
+
+fn repos(filters: &[Pattern]) -> Result<Vec<RepoReport>, AppError> {
     // Until the config file exists (build step 8), the root is ~/code.
     let home = std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
         .ok_or(AppError::NoHome)?;
     let roots = [PathBuf::from(home).join("code")];
+    Ok(check(&GitCli::new(), &roots, filters, DEFAULT_CONCURRENCY)?)
+}
 
-    let reports = check(&GitCli::new(), &roots, DEFAULT_CONCURRENCY)?;
+fn outcome(reports: &[RepoReport]) -> Outcome {
+    if reports.iter().any(RepoReport::has_local_only_work) {
+        Outcome::LocalOnly
+    } else {
+        Outcome::Clear
+    }
+}
+
+fn print_tree(reports: &[RepoReport]) -> Result<(), AppError> {
     let options = RenderOptions {
         now: now()?,
         max_listed: 5,
     };
-    print(&render(&reports, &options))
+    print(&render(reports, &options))
+}
+
+fn print_json(value: &impl Serialize) -> Result<(), AppError> {
+    let mut text = serde_json::to_string_pretty(value).map_err(AppError::Json)?;
+    text.push('\n');
+    print(&text)
 }
 
 /// Seconds since the Unix epoch.

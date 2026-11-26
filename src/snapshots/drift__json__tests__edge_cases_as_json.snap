@@ -1,0 +1,153 @@
+---
+source: src/json.rs
+assertion_line: 161
+expression: text
+---
+{
+  "version": 1,
+  "command": "repos",
+  "data": [
+    {
+      "owner": "acme",
+      "name": "service",
+      "path": "/code/acme/service",
+      "kind": "bare",
+      "default_branch": "main",
+      "stash_count": 0,
+      "fetch_error": null,
+      "local_only": true,
+      "worktrees": [
+        {
+          "path": "/code/main",
+          "branch": "main",
+          "is_default": true,
+          "local_only": true,
+          "status": {
+            "states": [
+              "conflict",
+              "untracked",
+              "unpushed",
+              "behind"
+            ],
+            "upstream": null,
+            "behind": 3,
+            "last_commit": 1756224000,
+            "untracked": [
+              "file1.txt",
+              "file2.txt",
+              "file3.txt",
+              "file4.txt",
+              "file5.txt",
+              "file6.txt",
+              "file7.txt"
+            ],
+            "unpushed": [
+              {
+                "hash": "1111111000000000000000000000000000000000",
+                "subject": "commit 1"
+              },
+              {
+                "hash": "2222222000000000000000000000000000000000",
+                "subject": "commit 2"
+              },
+              {
+                "hash": "3333333000000000000000000000000000000000",
+                "subject": "commit 3"
+              },
+              {
+                "hash": "4444444000000000000000000000000000000000",
+                "subject": "commit 4"
+              },
+              {
+                "hash": "5555555000000000000000000000000000000000",
+                "subject": "commit 5"
+              },
+              {
+                "hash": "6666666000000000000000000000000000000000",
+                "subject": "commit 6"
+              }
+            ]
+          }
+        },
+        {
+          "path": "/code/spike",
+          "branch": null,
+          "is_default": false,
+          "local_only": false,
+          "status": {
+            "states": [
+              "detached"
+            ],
+            "upstream": null,
+            "behind": 0,
+            "last_commit": 1700928000,
+            "untracked": [],
+            "unpushed": []
+          }
+        },
+        {
+          "path": "/code/gone",
+          "branch": "gone",
+          "is_default": false,
+          "local_only": true,
+          "status": null
+        },
+        {
+          "path": "/code/new",
+          "branch": "new",
+          "is_default": false,
+          "local_only": false,
+          "status": {
+            "states": [
+              "no_upstream"
+            ],
+            "upstream": null,
+            "behind": 0,
+            "last_commit": null,
+            "untracked": [],
+            "unpushed": []
+          }
+        }
+      ]
+    },
+    {
+      "owner": "zoë",
+      "name": "no-default",
+      "path": "/code/zoë/no-default",
+      "kind": "bare",
+      "default_branch": null,
+      "stash_count": 0,
+      "fetch_error": null,
+      "local_only": false,
+      "worktrees": [
+        {
+          "path": "/code/x",
+          "branch": "main",
+          "is_default": false,
+          "local_only": false,
+          "status": {
+            "states": [
+              "clean"
+            ],
+            "upstream": null,
+            "behind": 0,
+            "last_commit": 1763999970,
+            "untracked": [],
+            "unpushed": []
+          }
+        }
+      ]
+    },
+    {
+      "owner": "zoë",
+      "name": "private",
+      "path": "/code/zoë/private",
+      "kind": "bare",
+      "default_branch": "main",
+      "stash_count": 2,
+      "fetch_error": "git@github.com: Permission denied (publickey).",
+      "local_only": true,
+      "worktrees": []
+    }
+  ]
+}

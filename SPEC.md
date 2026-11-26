@@ -186,8 +186,9 @@ tstapleton
 
 Other formats:
 
-- `--json` for scripting, with a stable schema.
+- `--json` for scripting, with a stable schema. Lists are not capped, `fetch_error` keeps git's full message, and each repo and worktree has a `local_only` flag.
 - Exit code: 0 when nothing is local-only, 1 when any local-only work exists, 2 on error. Lets drift run as a check before switching machines.
+- Local-only work is what only exists on this machine: a worktree that is in conflict, uncommitted, untracked, unpushed, or whose upstream is gone; a worktree whose directory is gone; or a stash. Behind, no upstream (with nothing unpushed), detached (with nothing unpushed), and clean are not. A failed fetch does not change the exit code; status is still read from the refs on disk.
 
 ## CLI
 
@@ -196,11 +197,14 @@ drift repos                        # everything
 drift repos tstapleton             # one owner
 drift repos tstapleton/dotfiles    # one repo
 drift repos dotfiles               # repo name, any owner
+drift repos tstapleton notes       # several filters: repos matching any
 drift repos --json
 drift                              # every check; same as `drift repos` for now
 drift --help
 drift --version
 ```
+
+Filters match exactly. A filter that matches no repo is an error (exit 2), so a typo can't pass as "nothing local-only." Only matching repos are fetched.
 
 Rules that apply to every subcommand, so later ones fit without changes:
 
@@ -308,7 +312,7 @@ allow_attributes_without_reason = "warn"
 | Dependency audit | `cargo deny` | `npm audit` + license checker |
 | Install | `cargo install --git` / Brewfile `cargo` entry | `npm install -g` from a git URL |
 
-Likely crates: `clap` (CLI args and subcommands), `serde` + `toml` (config), `anyhow` / `thiserror` (errors), `anstream` / `owo-colors` (color), `rayon` or `std::thread` (parallelism), `tempfile` (test fixtures).
+Likely crates: `clap` (CLI args and subcommands), `serde` + `toml` (config), `serde_json` (`--json`), `anyhow` / `thiserror` (errors), `anstream` / `owo-colors` (color), `rayon` or `std::thread` (parallelism), `tempfile` (test fixtures).
 
 CI runs `fmt --check`, `clippy --all-targets -D warnings`, `nextest`, and `deny`.
 

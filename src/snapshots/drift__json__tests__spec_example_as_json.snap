@@ -1,0 +1,118 @@
+---
+source: src/json.rs
+assertion_line: 155
+expression: text
+---
+{
+  "version": 1,
+  "command": "repos",
+  "data": [
+    {
+      "owner": "tstapleton",
+      "name": "dotfiles",
+      "path": "/code/tstapleton/dotfiles",
+      "kind": "bare",
+      "default_branch": "main",
+      "stash_count": 1,
+      "fetch_error": null,
+      "local_only": true,
+      "worktrees": [
+        {
+          "path": "/code/main",
+          "branch": "main",
+          "is_default": true,
+          "local_only": false,
+          "status": {
+            "states": [
+              "clean"
+            ],
+            "upstream": null,
+            "behind": 0,
+            "last_commit": 1763827200,
+            "untracked": [],
+            "unpushed": []
+          }
+        },
+        {
+          "path": "/code/zed",
+          "branch": "zed",
+          "is_default": false,
+          "local_only": true,
+          "status": {
+            "states": [
+              "uncommitted",
+              "untracked"
+            ],
+            "upstream": null,
+            "behind": 0,
+            "last_commit": 1763985600,
+            "untracked": [
+              "notes/scratch.md",
+              "tmp.log"
+            ],
+            "unpushed": []
+          }
+        },
+        {
+          "path": "/code/old-brew-cleanup",
+          "branch": "old-brew-cleanup",
+          "is_default": false,
+          "local_only": true,
+          "status": {
+            "states": [
+              "unpushed",
+              "upstream_gone"
+            ],
+            "upstream": null,
+            "behind": 0,
+            "last_commit": 1762185600,
+            "untracked": [],
+            "unpushed": [
+              {
+                "hash": "a1b2c3d000000000000000000000000000000000",
+                "subject": "drop mas entries"
+              },
+              {
+                "hash": "d4e5f6a000000000000000000000000000000000",
+                "subject": "move Brewfile"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "owner": "tstapleton",
+      "name": "notes",
+      "path": "/code/tstapleton/notes",
+      "kind": "clone",
+      "default_branch": "main",
+      "stash_count": 0,
+      "fetch_error": "Could not resolve hostname github.com: nodename nor servname provided, or not known",
+      "local_only": true,
+      "worktrees": [
+        {
+          "path": "/code/notes",
+          "branch": "main",
+          "is_default": true,
+          "local_only": true,
+          "status": {
+            "states": [
+              "unpushed"
+            ],
+            "upstream": null,
+            "behind": 0,
+            "last_commit": 1763996400,
+            "untracked": [],
+            "unpushed": [
+              {
+                "hash": "9f8e7d6000000000000000000000000000000000",
+                "subject": "add todo"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

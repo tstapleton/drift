@@ -70,6 +70,47 @@ pub struct RepoReport {
     pub worktrees: Vec<WorktreeReport>,
 }
 
+impl State {
+    /// Whether this state means work exists here that isn't on the remote.
+    /// Behind, no upstream, detached and clean don't; their unpushed
+    /// commits, if any, show up as [`State::Unpushed`].
+    #[must_use]
+    pub fn is_local_only(self) -> bool {
+        match self {
+            Self::Conflict
+            | Self::Uncommitted
+            | Self::Untracked
+            | Self::Unpushed
+            | Self::UpstreamGone => true,
+            Self::Behind | Self::NoUpstream | Self::Detached | Self::Clean => false,
+        }
+    }
+}
+
+impl WorktreeReport {
+    /// Whether this worktree holds work that exists only on this machine.
+    /// A worktree whose directory is gone counts: whatever was uncommitted
+    /// in it is lost, and that should be looked at.
+    #[must_use]
+    pub fn has_local_only_work(&self) -> bool {
+        self.status
+            .as_ref()
+            .is_none_or(|status| status.states.iter().any(|s| s.is_local_only()))
+    }
+}
+
+impl RepoReport {
+    /// Whether the repo has a stash or any worktree with local-only work.
+    #[must_use]
+    pub fn has_local_only_work(&self) -> bool {
+        self.stash_count > 0
+            || self
+                .worktrees
+                .iter()
+                .any(WorktreeReport::has_local_only_work)
+    }
+}
+
 /// Reads the status of every worktree in `repo`, plus the repo's stash
 /// count.
 ///
@@ -196,6 +237,78 @@ fn classify(report: &StatusReport, in_progress: bool, unpushed: usize) -> Vec<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wt(states: &[State]) -> WorktreeReport {
+        WorktreeReport {
+            path: "/c/o/r".into(),
+            branch: Some("main".into()),
+            status: Some(WorktreeStatus {
+                states: states.to_vec(),
+                upstream: None,
+                untracked: vec![],
+                unpushed: vec![],
+                behind: 0,
+                last_commit: None,
+            }),
+        }
+    }
+
+    fn repo_with(stash_count: usize, worktrees: Vec<WorktreeReport>) -> RepoReport {
+        RepoReport {
+            owner: "o".into(),
+            name: "r".into(),
+            path: "/c/o/r".into(),
+            kind: RepoKind::Clone,
+            default_branch: None,
+            stash_count,
+            fetch_error: None,
+            worktrees,
+        }
+    }
+
+    #[test]
+    fn local_only_states_follow_the_spec_purpose() {
+        let local = [
+            State::Conflict,
+            State::Uncommitted,
+            State::Untracked,
+            State::Unpushed,
+            State::UpstreamGone,
+        ];
+        let not_local = [
+            State::Behind,
+            State::NoUpstream,
+            State::Detached,
+            State::Clean,
+        ];
+        for state in local {
+            assert!(state.is_local_only(), "{state:?}");
+            assert!(wt(&[state]).has_local_only_work(), "{state:?}");
+        }
+        for state in not_local {
+            assert!(!state.is_local_only(), "{state:?}");
+            assert!(!wt(&[state]).has_local_only_work(), "{state:?}");
+        }
+        assert!(wt(&[State::Behind, State::Untracked]).has_local_only_work());
+    }
+
+    #[test]
+    fn directory_gone_is_local_only() {
+        let gone = WorktreeReport {
+            status: None,
+            ..wt(&[])
+        };
+        assert!(gone.has_local_only_work());
+    }
+
+    #[test]
+    fn repo_is_local_only_with_a_stash_or_a_local_only_worktree() {
+        let clean = || wt(&[State::Clean]);
+        assert!(!repo_with(0, vec![clean(), wt(&[State::Behind])]).has_local_only_work());
+        assert!(!repo_with(0, vec![]).has_local_only_work());
+        assert!(repo_with(1, vec![clean()]).has_local_only_work());
+        assert!(repo_with(0, vec![clean(), wt(&[State::Unpushed])]).has_local_only_work());
+    }
 
     fn tracking(ahead: u32, behind: u32) -> StatusReport {
         StatusReport {

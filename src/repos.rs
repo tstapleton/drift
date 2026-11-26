@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use crate::discovery::{DiscoveryError, discover};
+use crate::filter::Pattern;
 use crate::git::{Git, GitError};
 use crate::pool::parallel_map;
 use crate::status::{RepoReport, repo_status};
@@ -18,21 +19,39 @@ pub enum CheckError {
 
     #[error(transparent)]
     Git(#[from] GitError),
+
+    /// Filters that matched no repo, most likely typos.
+    #[error("no repo matches {}", .0.join(", "))]
+    NoMatch(Vec<String>),
 }
 
-/// Finds every repo under `roots`, fetches each one, and reads its status,
-/// working on up to `workers` repos at once. A failed fetch is recorded in
-/// the repo's report and does not stop the run.
+/// Finds every repo under `roots` that matches `filters` (all of them when
+/// `filters` is empty), fetches each one, and reads its status, working on
+/// up to `workers` repos at once. A failed fetch is recorded in the repo's
+/// report and does not stop the run.
 ///
 /// # Errors
 ///
-/// Fails when discovery fails or a git call other than fetch fails.
+/// Fails when discovery fails, a git call other than fetch fails, or a
+/// filter matches no repo.
 pub fn check(
     git: &impl Git,
     roots: &[PathBuf],
+    filters: &[Pattern],
     workers: usize,
 ) -> Result<Vec<RepoReport>, CheckError> {
-    let repos = discover(git, roots, workers)?;
+    let mut repos = discover(git, roots, workers)?;
+    if !filters.is_empty() {
+        let unmatched: Vec<String> = filters
+            .iter()
+            .filter(|f| !repos.iter().any(|r| f.matches(&r.owner, &r.name)))
+            .map(ToString::to_string)
+            .collect();
+        if !unmatched.is_empty() {
+            return Err(CheckError::NoMatch(unmatched));
+        }
+        repos.retain(|r| filters.iter().any(|f| f.matches(&r.owner, &r.name)));
+    }
     parallel_map(&repos, workers, |repo| {
         let fetch_error = match git.fetch(&repo.path) {
             Ok(()) => None,
