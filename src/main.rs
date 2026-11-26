@@ -1,20 +1,25 @@
-//! drift: show what exists on this machine but not on the remote.
+//! drift: show what exists on this machine but not on the remote or in the
+//! dotfiles repo.
 
 use std::error::Error;
 use std::fmt::Write as _;
 use std::io::{self, Write as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anstream::ColorChoice;
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use drift::config::{self, ConfigError, ReposSettings};
+use drift::config::{self, ConfigError, DotfilesSettings, Settings, SoftwareSettings};
+use drift::dotfiles::{self, DotfilesError, DotfilesReport};
 use drift::filter::Pattern;
 use drift::git::GitCli;
 use drift::json;
-use drift::output::{RenderOptions, render};
+use drift::list_output::{render_dotfiles, render_software};
+use drift::output::{RenderOptions, header, render};
 use drift::repos::{CheckError, check};
+use drift::software::{self, SoftwareError, SoftwareReport, SystemRunner};
 use drift::status::RepoReport;
 use serde::Serialize;
 
@@ -24,13 +29,14 @@ Exit codes:
   1  local-only work found
   2  error";
 
-/// Show what exists on this machine but not on the remote.
+/// Show what exists on this machine but not on the remote or in the
+/// dotfiles repo.
 ///
 /// With no subcommand, drift runs every check.
 #[derive(Debug, Parser)]
 #[command(version, about, after_help = EXIT_CODES)]
 struct Cli {
-    /// Print JSON instead of the tree.
+    /// Print JSON instead of text.
     #[arg(long, global = true)]
     json: bool,
 
@@ -64,6 +70,14 @@ enum Command {
     /// Check git repos and worktrees for local-only work.
     #[command(after_help = EXIT_CODES)]
     Repos(ReposArgs),
+
+    /// Compare the dotfiles repo's home/ folder with ~, both ways.
+    #[command(after_help = EXIT_CODES)]
+    Dotfiles,
+
+    /// Compare the Brewfile and apps.txt with installed packages and apps.
+    #[command(after_help = EXIT_CODES)]
+    Software,
 }
 
 #[derive(Debug, Args)]
@@ -73,11 +87,23 @@ struct ReposArgs {
     filters: Vec<Pattern>,
 }
 
-/// What a check found. Ordered so the highest one decides the exit code.
+/// What a run found. Ordered so the highest one decides the exit code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Outcome {
     Clear,
     LocalOnly,
+    /// A check failed after others had printed (bare `drift` only).
+    Failed,
+}
+
+impl Outcome {
+    fn from_local_only(local_only: bool) -> Self {
+        if local_only {
+            Self::LocalOnly
+        } else {
+            Self::Clear
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -91,11 +117,14 @@ fn main() -> ExitCode {
 
     let result = match &cli.command {
         Some(Command::Repos(args)) => run_repos(&cli, &args.filters),
+        Some(Command::Dotfiles) => run_dotfiles(&cli),
+        Some(Command::Software) => run_software(&cli),
         None => run_all(&cli),
     };
     match result {
         Ok(Outcome::Clear) => ExitCode::SUCCESS,
         Ok(Outcome::LocalOnly) => ExitCode::from(1),
+        Ok(Outcome::Failed) => ExitCode::from(2),
         Err(err) => {
             report_error(&err);
             ExitCode::from(2)
@@ -123,69 +152,180 @@ enum AppError {
 
     #[error(transparent)]
     Check(#[from] CheckError),
+
+    #[error(transparent)]
+    Dotfiles(#[from] DotfilesError),
+
+    #[error(transparent)]
+    Software(#[from] SoftwareError),
 }
 
-/// Runs every check in turn. The exit code is the highest of the checks';
-/// with `--json`, the output is an array with one envelope per check.
-/// Only `repos` exists so far.
+/// Any check's envelope, so bare `drift --json` can print them in one
+/// array.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+enum AnyEnvelope<'a> {
+    Repos(json::Envelope<Vec<json::Repo<'a>>>),
+    Dotfiles(json::Envelope<json::Dotfiles<'a>>),
+    Software(json::Envelope<json::Software<'a>>),
+}
+
+/// Runs every check at once and prints them in a fixed order, each under
+/// a `[name]` header. A failed check prints its error and the others still
+/// print. The exit code is the highest of the checks'; with `--json`, the
+/// output is an array with one envelope per check that finished.
 fn run_all(cli: &Cli) -> Result<Outcome, AppError> {
-    let settings = repos_settings(cli)?;
-    let reports = repos(&settings, &[])?;
-    if cli.json {
-        print_json(&[json::repos(&reports)])?;
-    } else {
-        print_tree(&reports, &settings)?;
+    let (settings, home) = settings(cli)?;
+    let now = now()?;
+
+    let (repos, dotfiles, software) = thread::scope(|scope| {
+        let repos = scope.spawn(|| repos(&settings, &[]));
+        let dotfiles = scope.spawn(|| check_dotfiles(&settings.dotfiles, &home));
+        let software = scope.spawn(|| check_software(&settings));
+        (join(repos), join(dotfiles), join(software))
+    });
+
+    let mut outcome = Outcome::Clear;
+    let mut envelopes = Vec::new();
+    let mut sections: Vec<(&str, String)> = Vec::new();
+    let mut errors: Vec<&AppError> = Vec::new();
+
+    match &repos {
+        Ok(reports) => {
+            let found = reports.iter().any(RepoReport::has_local_only_work);
+            outcome = outcome.max(Outcome::from_local_only(found));
+            envelopes.push(AnyEnvelope::Repos(json::repos(reports)));
+            sections.push(("repos", repos_text(reports, &settings, now)));
+        }
+        Err(err) => errors.push(err),
     }
-    Ok(outcome(&reports))
+    match &dotfiles {
+        Ok(report) => {
+            outcome = outcome.max(Outcome::from_local_only(report.has_local_only_work()));
+            envelopes.push(AnyEnvelope::Dotfiles(json::dotfiles(report)));
+            sections.push(("dotfiles", render_dotfiles(report)));
+        }
+        Err(err) => errors.push(err),
+    }
+    match &software {
+        Ok(report) => {
+            outcome = outcome.max(Outcome::from_local_only(report.has_local_only_work()));
+            envelopes.push(AnyEnvelope::Software(json::software(report)));
+            sections.push(("software", render_software(report)));
+        }
+        Err(err) => errors.push(err),
+    }
+
+    if cli.json {
+        print_json(&envelopes)?;
+    } else {
+        let text = sections
+            .iter()
+            .map(|(name, text)| header(name) + text)
+            .collect::<Vec<_>>()
+            .join("\n");
+        print(&text)?;
+    }
+    // Errors go to stderr, after the checks that finished.
+    for err in &errors {
+        report_error(*err);
+    }
+    if !errors.is_empty() {
+        outcome = Outcome::Failed;
+    }
+    Ok(outcome)
+}
+
+/// A finished thread's result. drift's code doesn't panic, so a panic here
+/// is passed on as it is.
+fn join<T>(handle: thread::ScopedJoinHandle<'_, T>) -> T {
+    handle
+        .join()
+        .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
 }
 
 /// `drift repos`: one envelope with `--json`, otherwise the tree.
 fn run_repos(cli: &Cli, filters: &[Pattern]) -> Result<Outcome, AppError> {
-    let settings = repos_settings(cli)?;
+    let (settings, _) = settings(cli)?;
     let reports = repos(&settings, filters)?;
     if cli.json {
         print_json(&json::repos(&reports))?;
     } else {
-        print_tree(&reports, &settings)?;
+        print(&repos_text(&reports, &settings, now()?))?;
     }
-    Ok(outcome(&reports))
+    Ok(Outcome::from_local_only(
+        reports.iter().any(RepoReport::has_local_only_work),
+    ))
 }
 
-/// The `[repos]` settings from the config file, or the defaults.
-fn repos_settings(cli: &Cli) -> Result<ReposSettings, AppError> {
+/// `drift dotfiles`.
+fn run_dotfiles(cli: &Cli) -> Result<Outcome, AppError> {
+    let (settings, home) = settings(cli)?;
+    let report = check_dotfiles(&settings.dotfiles, &home)?;
+    if cli.json {
+        print_json(&json::dotfiles(&report))?;
+    } else {
+        print(&render_dotfiles(&report))?;
+    }
+    Ok(Outcome::from_local_only(report.has_local_only_work()))
+}
+
+/// `drift software`.
+fn run_software(cli: &Cli) -> Result<Outcome, AppError> {
+    let (settings, _) = settings(cli)?;
+    let report = check_software(&settings)?;
+    if cli.json {
+        print_json(&json::software(&report))?;
+    } else {
+        print(&render_software(&report))?;
+    }
+    Ok(Outcome::from_local_only(report.has_local_only_work()))
+}
+
+/// The settings from the config file (or the defaults), and the home
+/// folder.
+fn settings(cli: &Cli) -> Result<(Settings, PathBuf), AppError> {
     let home = std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
         .map(PathBuf::from)
         .ok_or(AppError::NoHome)?;
     let xdg = std::env::var_os("XDG_CONFIG_HOME");
     let location = config::locate(cli.config.as_deref(), xdg.as_deref(), &home);
-    Ok(config::load(&location, &home)?)
+    let settings = config::load(&location, &home)?;
+    Ok((settings, home))
 }
 
-fn repos(settings: &ReposSettings, filters: &[Pattern]) -> Result<Vec<RepoReport>, AppError> {
+fn repos(settings: &Settings, filters: &[Pattern]) -> Result<Vec<RepoReport>, AppError> {
+    let repos = &settings.repos;
     Ok(check(
         &GitCli::new(),
-        &settings.roots,
+        &repos.roots,
         filters,
-        &settings.exclude,
-        settings.workers,
+        &repos.exclude,
+        repos.workers,
     )?)
 }
 
-fn outcome(reports: &[RepoReport]) -> Outcome {
-    if reports.iter().any(RepoReport::has_local_only_work) {
-        Outcome::LocalOnly
-    } else {
-        Outcome::Clear
-    }
+fn check_dotfiles(settings: &DotfilesSettings, home: &Path) -> Result<DotfilesReport, AppError> {
+    Ok(dotfiles::check(&settings.repo, home)?)
 }
 
-fn print_tree(reports: &[RepoReport], settings: &ReposSettings) -> Result<(), AppError> {
+fn check_software(settings: &Settings) -> Result<SoftwareReport, AppError> {
+    let SoftwareSettings { repo, app_dirs } = &settings.software;
+    Ok(software::check(
+        &SystemRunner,
+        repo,
+        app_dirs,
+        settings.repos.workers,
+    )?)
+}
+
+fn repos_text(reports: &[RepoReport], settings: &Settings, now: i64) -> String {
     let options = RenderOptions {
-        now: now()?,
-        max_listed: settings.max_listed,
+        now,
+        max_listed: settings.repos.max_listed,
     };
-    print(&render(reports, &options))
+    render(reports, &options)
 }
 
 fn print_json(value: &impl Serialize) -> Result<(), AppError> {

@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::path::{Path, PathBuf};
+
 use assert_cmd::Command;
 use common::Fixture;
 
@@ -86,16 +88,143 @@ fn repos_prints_the_tree_without_color_when_piped() {
     );
 }
 
+/// Sets up the `dotfiles` and `software` checks in the fixture's home,
+/// apart from the real machine: a dotfiles repo at `~/dots` with `~/.zshrc`
+/// linked, a Brewfile with `bat` and cask `zed`, an app folder at `~/Apps`
+/// with `Zed.app`, and a fake `brew` in `~/bin` that reports exactly those
+/// plus `extra_leaves` as installed. Returns the config file to pass with
+/// `--config`.
+fn machine(fx: &Fixture, extra_leaves: &[&str]) -> PathBuf {
+    let home = fx.home();
+    let dots = home.join("dots");
+    std::fs::create_dir_all(dots.join("home")).unwrap();
+    std::fs::write(dots.join("home/.zshrc"), "x").unwrap();
+    std::os::unix::fs::symlink(dots.join("home/.zshrc"), home.join(".zshrc")).unwrap();
+    std::fs::write(dots.join("Brewfile"), "brew \"bat\"\ncask \"zed\"\n").unwrap();
+    std::fs::create_dir_all(home.join("Apps/Zed.app/Contents")).unwrap();
+
+    let leaves = std::iter::once("bat")
+        .chain(extra_leaves.iter().copied())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let brew = format!(
+        r#"#!/bin/sh
+case "$*" in
+  "bundle list --formula --file "*) echo bat ;;
+  "bundle list --cask --file "*) echo zed ;;
+  "list --formula --full-name") printf '%s\n' bat libgit2 {leaves} ;;
+  "list --cask") echo zed ;;
+  "leaves --installed-on-request") printf '%s\n' {leaves} ;;
+  "info --cask --json=v2 zed") echo '{{"casks": [{{"artifacts": [{{"app": ["Zed.app"]}}]}}]}}' ;;
+  *) echo "unexpected: $*" >&2; exit 1 ;;
+esac
+"#
+    );
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("brew"), brew).unwrap();
+    std::fs::set_permissions(
+        bin.join("brew"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+
+    let config = home.join("drift.toml");
+    std::fs::write(
+        &config,
+        "[dotfiles]\nrepo = \"~/dots\"\n[software]\nrepo = \"~/dots\"\napp_dirs = [\"~/Apps\"]\n",
+    )
+    .unwrap();
+    config
+}
+
+/// drift with [`machine`]'s config and fake `brew` first on `PATH`.
+fn drift_on(fx: &Fixture, config: &Path) -> Command {
+    let path = std::env::join_paths(
+        std::iter::once(fx.home().join("bin"))
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let mut cmd = drift_in(fx);
+    cmd.arg("--config").arg(config).env("PATH", path);
+    cmd
+}
+
 #[test]
-fn bare_drift_runs_the_repos_check() {
+fn bare_drift_runs_every_check_under_a_header() {
     let fx = Fixture::new();
     fx.clone(&fx.remote("r"), "o", "r");
+    let config = machine(&fx, &[]);
 
-    let bare = stdout_of(&mut drift_in(&fx));
-    let repos = stdout_of(drift_in(&fx).arg("repos"));
+    let bare = stdout_of(&mut drift_on(&fx, &config));
+    let repos = stdout_of(drift_on(&fx, &config).arg("repos"));
 
-    assert_eq!(bare, repos);
-    assert!(bare.starts_with("o\n  r\n    main *"), "{bare}");
+    assert_eq!(
+        bare,
+        format!("[repos]\n{repos}\n[dotfiles]\nclean\n\n[software]\nclean\n")
+    );
+    assert!(repos.starts_with("o\n  r\n    main *"), "{repos}");
+}
+
+#[test]
+fn dotfiles_lists_what_only_this_machine_has_and_exits_1() {
+    let fx = Fixture::new();
+    let config = machine(&fx, &[]);
+    std::fs::write(fx.home().join(".npmrc"), "x").unwrap();
+    std::fs::remove_file(fx.home().join(".zshrc")).unwrap();
+
+    let stdout = stdout_with_code(drift_on(&fx, &config).arg("dotfiles"), 1);
+
+    assert_eq!(
+        stdout,
+        "not tracked\n  ~/.npmrc\nnot applied\n  ~/.zshrc  missing link\n"
+    );
+}
+
+#[test]
+fn dotfiles_not_applied_alone_exits_0() {
+    let fx = Fixture::new();
+    let config = machine(&fx, &[]);
+    std::fs::remove_file(fx.home().join(".zshrc")).unwrap();
+
+    let json = parse_json(&stdout_of(
+        drift_on(&fx, &config).args(["dotfiles", "--json"]),
+    ));
+
+    assert_eq!(json["command"], "dotfiles");
+    assert_eq!(json["data"]["local_only"], false);
+    assert_eq!(json["data"]["not_applied"][0]["state"], "missing");
+}
+
+#[test]
+fn software_lists_untracked_packages_and_exits_1() {
+    let fx = Fixture::new();
+    let config = machine(&fx, &["llm"]);
+
+    let stdout = stdout_with_code(drift_on(&fx, &config).arg("software"), 1);
+
+    assert_eq!(
+        stdout,
+        "not tracked\n  brew \"llm\"\n  to add: brew bundle add llm\n"
+    );
+}
+
+#[test]
+fn a_failed_check_still_prints_the_others_and_exits_2() {
+    let fx = Fixture::new();
+    let config = machine(&fx, &[]);
+    std::fs::remove_file(fx.home().join("dots/Brewfile")).unwrap();
+
+    let output = drift_on(&fx, &config).output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout, "[repos]\n\n[dotfiles]\nclean\n");
+    assert!(
+        stderr.starts_with("drift: could not read ") && stderr.contains("Brewfile"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -148,7 +277,7 @@ fn exit_code_is_0_when_everything_is_on_the_remote() {
 
 #[test]
 fn exit_code_is_1_for_each_kind_of_local_only_work() {
-    type Setup = fn(&Fixture, &std::path::Path);
+    type Setup = fn(&Fixture, &Path);
     let cases: [(&str, Setup); 4] = [
         ("uncommitted", |_, dir| {
             std::fs::write(dir.join("README.md"), "changed").unwrap();
@@ -183,11 +312,13 @@ fn json_is_one_envelope_for_repos_and_an_array_for_bare_drift() {
     let clone = fx.clone(&fx.remote("r"), "o", "r");
     std::fs::write(clone.join("new.txt"), "x").unwrap();
 
+    let config = machine(&fx, &[]);
+
     let repos = parse_json(&stdout_with_code(
-        drift_in(&fx).args(["repos", "--json"]),
+        drift_on(&fx, &config).args(["repos", "--json"]),
         1,
     ));
-    let all = parse_json(&stdout_with_code(drift_in(&fx).arg("--json"), 1));
+    let all = parse_json(&stdout_with_code(drift_on(&fx, &config).arg("--json"), 1));
 
     assert_eq!(repos["version"], 1);
     assert_eq!(repos["command"], "repos");
@@ -196,7 +327,10 @@ fn json_is_one_envelope_for_repos_and_an_array_for_bare_drift() {
     let worktree = &repos["data"][0]["worktrees"][0];
     assert_eq!(worktree["status"]["states"][0], "untracked");
     assert_eq!(worktree["status"]["untracked"][0], "new.txt");
-    assert_eq!(all, serde_json::json!([repos]));
+    assert_eq!(all[0], repos);
+    assert_eq!(all[1]["command"], "dotfiles");
+    assert_eq!(all[2]["command"], "software");
+    assert_eq!(all.as_array().unwrap().len(), 3);
 }
 
 #[test]
@@ -265,7 +399,7 @@ fn help_lists_exit_codes() {
     assert!(stdout.contains("1  local-only work found"), "{stdout}");
 }
 
-fn write_config(path: &std::path::Path, text: &str) {
+fn write_config(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
 }

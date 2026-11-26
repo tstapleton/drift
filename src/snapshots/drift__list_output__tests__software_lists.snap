@@ -1,0 +1,15 @@
+---
+source: src/list_output.rs
+expression: plain(&render_software(&software()))
+---
+not tracked
+  brew "llm"
+  brew "oven-sh/bun/bun"
+  cask "slack"
+  Loose.app
+  Things3.app  App Store
+  to add: brew bundle add llm oven-sh/bun/bun
+  to add: brew bundle add --cask slack
+not applied
+  brew "jq"
+  cask "zed"

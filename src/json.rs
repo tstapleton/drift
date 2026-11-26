@@ -2,11 +2,13 @@
 //! the internal report types so internal changes don't change the schema by
 //! accident. Bump [`SCHEMA_VERSION`] on any breaking change.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
 use crate::discovery::RepoKind;
+use crate::dotfiles::{DotfilesReport, LinkState, UntrackedKind};
+use crate::software::SoftwareReport;
 use crate::status::{RepoReport, State, WorktreeReport, WorktreeStatus};
 
 /// The version in every envelope.
@@ -141,6 +143,135 @@ fn state_name(state: State) -> &'static str {
         State::NoUpstream => "no_upstream",
         State::Detached => "detached",
         State::Clean => "clean",
+    }
+}
+
+/// The `dotfiles` check's data.
+#[derive(Debug, Serialize)]
+pub struct Dotfiles<'a> {
+    pub repo: &'a Path,
+    /// Something under `~` exists only on this machine.
+    pub local_only: bool,
+    pub not_tracked: Vec<Untracked>,
+    pub not_applied: Vec<Link>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Untracked {
+    pub path: PathBuf,
+    /// `file`, `dir`, or `in_the_way` (a real file where the repo's link
+    /// should be).
+    pub kind: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Link {
+    pub path: PathBuf,
+    /// `missing` or `wrong_link`.
+    pub state: &'static str,
+    /// Where a wrong link points; `null` otherwise.
+    pub target: Option<PathBuf>,
+}
+
+/// The `software` check's data.
+#[derive(Debug, Serialize)]
+pub struct Software<'a> {
+    pub brewfile: &'a Path,
+    /// Something is installed that the repo doesn't track.
+    pub local_only: bool,
+    pub not_tracked: SoftwareNotTracked<'a>,
+    pub not_applied: SoftwareNotApplied<'a>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SoftwareNotTracked<'a> {
+    pub formulae: &'a [String],
+    pub casks: &'a [String],
+    pub apps: Vec<App<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SoftwareNotApplied<'a> {
+    pub formulae: &'a [String],
+    pub casks: &'a [String],
+}
+
+#[derive(Debug, Serialize)]
+pub struct App<'a> {
+    pub name: String,
+    pub path: &'a Path,
+    pub app_store: bool,
+}
+
+/// The `dotfiles` check's envelope.
+#[must_use]
+pub fn dotfiles(report: &DotfilesReport) -> Envelope<Dotfiles<'_>> {
+    let home = &report.home;
+    Envelope {
+        version: SCHEMA_VERSION,
+        command: "dotfiles",
+        data: Dotfiles {
+            repo: &report.repo,
+            local_only: report.has_local_only_work(),
+            not_tracked: report
+                .not_tracked
+                .iter()
+                .map(|untracked| Untracked {
+                    path: home.join(&untracked.path),
+                    kind: match untracked.kind {
+                        UntrackedKind::File => "file",
+                        UntrackedKind::Dir => "dir",
+                        UntrackedKind::InTheWay => "in_the_way",
+                    },
+                })
+                .collect(),
+            not_applied: report
+                .not_applied
+                .iter()
+                .map(|link| {
+                    let (state, target) = match &link.state {
+                        LinkState::Missing => ("missing", None),
+                        LinkState::Elsewhere { target } => ("wrong_link", Some(target.clone())),
+                    };
+                    Link {
+                        path: home.join(&link.path),
+                        state,
+                        target,
+                    }
+                })
+                .collect(),
+        },
+    }
+}
+
+/// The `software` check's envelope.
+#[must_use]
+pub fn software(report: &SoftwareReport) -> Envelope<Software<'_>> {
+    let tracked = &report.not_tracked;
+    Envelope {
+        version: SCHEMA_VERSION,
+        command: "software",
+        data: Software {
+            brewfile: &report.brewfile,
+            local_only: report.has_local_only_work(),
+            not_tracked: SoftwareNotTracked {
+                formulae: &tracked.formulae,
+                casks: &tracked.casks,
+                apps: tracked
+                    .apps
+                    .iter()
+                    .map(|app| App {
+                        name: app.name(),
+                        path: &app.path,
+                        app_store: app.app_store,
+                    })
+                    .collect(),
+            },
+            not_applied: SoftwareNotApplied {
+                formulae: &report.not_applied.formulae,
+                casks: &report.not_applied.casks,
+            },
+        },
     }
 }
 

@@ -3,7 +3,7 @@ name = "drift"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
-description = "Show what exists on this machine but not on the remote, across every git repo and worktree"
+description = "Show what exists on this machine but not on the remote or in the dotfiles repo"
 license = "MIT"
 repository = "https://github.com/tstapleton/drift"
 publish = false
@@ -12,6 +12,7 @@ publish = false
 anstream = "1.0.0"
 anstyle = "1.0.14"
 clap = { version = "4.6.10", features = ["derive"] }
+globset = "0.4.22"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"

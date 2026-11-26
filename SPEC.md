@@ -4,13 +4,19 @@ Status: draft, 2026-11-25
 
 ## Purpose
 
-Answer one question: **what is the difference between this machine and the remote?**
+Answer one question: **what exists on this machine but nowhere else?**
 
-Before switching machines, deleting a worktree, or wiping a laptop, show every piece of local work that only exists here: uncommitted edits, untracked files, unpushed commits, stashes, and branches whose upstream is gone.
+Before switching machines, deleting a worktree, or wiping a laptop, show every piece of local work that only exists here: uncommitted edits, untracked files, unpushed commits, stashes, and branches whose upstream is gone; dotfiles that aren't in the dotfiles repo; and packages and apps that the dotfiles repo doesn't list.
 
 Visibility first. No features that don't serve that question.
 
-drift is built around subcommands, one per kind of check. The first and only subcommand in this spec is `drift repos`, which checks git repos. Other checks may come later as their own subcommands; they are out of scope here.
+drift is built around subcommands, one per kind of check:
+
+- `drift repos` compares git repos with their remotes.
+- `drift dotfiles` compares the dotfiles repo's `home/` folder with `~`.
+- `drift software` compares the dotfiles repo's `Brewfile` and `macos/apps.txt` with installed brew packages and apps.
+
+`dotfiles` and `software` replace the `dotfiles status` script in the dotfiles repo, minus its backups section and `--save`.
 
 ## Decisions so far
 
@@ -21,8 +27,12 @@ drift is built around subcommands, one per kind of check. The first and only sub
 | Repo | its own public repo; personal use only |
 | Install | `cargo install --git`, listed in the dotfiles Brewfile as a `cargo` entry; no release pipeline |
 | Git access | shell out to the `git` CLI |
-| Command shape | subcommands; first one is `drift repos` |
-| Bare `drift` | runs every check (only `repos` for now) |
+| Command shape | subcommands: `repos`, `dotfiles`, `software` |
+| Bare `drift` | runs every check |
+| Dotfiles repo | a working tree with `home/`, `home-ignore.txt`, `Brewfile`, and `macos/apps.txt`; `~/code/tstapleton/dotfiles` by default |
+| Local-only for dotfiles and software | "not tracked" (on this machine, not in the repo) counts. "Not applied" (in the repo, not on this machine) is shown but doesn't, like `behind` for repos |
+| Snapshots (`dotfiles status --save`) | dropped; `drift --json` gives the same lists |
+| Backup files (`.bak`) | no separate group; they're listed like any other untracked dotfile |
 | Branch with no upstream | count commits ahead of `origin/<default branch>` |
 | Clean worktrees | always shown |
 | Bare repo layout | worktrunk's: the bare repo is `owner/repo/.git`; worktrees, including the default branch's, live in `owner/repo/<branch>`. A bare repo directly at `owner/repo` also works |
@@ -32,6 +42,7 @@ drift is built around subcommands, one per kind of check. The first and only sub
 | Comparing two machines | non-goal |
 
 ## Goals (`drift repos`)
+
 
 - Run from any directory. The config names the root(s) to scan.
 - Config lives in `$XDG_CONFIG_HOME/drift/config.toml`, falling back to `~/.config/drift/config.toml`.
@@ -54,12 +65,24 @@ drift is built around subcommands, one per kind of check. The first and only sub
 - Use color, and turn it off when output is not a TTY or `NO_COLOR` is set.
 - Fast, strict, well tested.
 
+## Goals (`drift dotfiles`)
+
+- List dotfiles under `~` that aren't in the dotfiles repo and that `home-ignore.txt` doesn't list (not tracked).
+- List files in `home/` whose link under `~` is missing or points elsewhere (not applied).
+- Treat a real file where the repo's link should be as not tracked: its content may differ from the repo's.
+
+## Goals (`drift software`)
+
+- List formulae installed on request and casks installed that the Brewfile doesn't list (not tracked), with the `brew bundle add` commands that would add them.
+- List `.app` bundles that no Brewfile cask, Brewfile `mas` entry, or `apps.txt` line covers (not tracked). Apple's apps are skipped; App Store apps are marked.
+- List Brewfile formulae and casks that aren't installed (not applied).
+
 ## Non-goals
 
-- Running git commands that change state. drift reads; it never commits, pushes, pulls, rebases, or deletes. The one exception is `git fetch`, which updates remote-tracking refs (see Fetching).
+- Running commands that change state. drift reads; it never commits, pushes, pulls, rebases, or deletes. The one exception is `git fetch`, which updates remote-tracking refs (see Fetching). It never links, installs, or uninstalls either: the dotfiles repo's `install.sh` and `brew bundle` do that.
 - Acting as a general multi-repo command runner (mani, gita, and myrepos already do that).
 - Being a git UI or a diff viewer.
-- Comparing two machines. drift compares this machine with the remote, nothing else.
+- Comparing two machines. drift compares this machine with the remotes and the dotfiles repo, nothing else.
 - Ignored files. Anything git ignores stays out of the output (see Later for a config option).
 
 ## Later
@@ -73,6 +96,7 @@ Ideas we may want, not part of the first version:
 - **Branches without a worktree**: show local branches that are not checked out anywhere but have commits that aren't on the remote.
 - **Shell completions**: `drift completions <shell>`, generated by `clap_complete`.
 - **Prebuilt releases**: `dist` for GitHub releases and a Homebrew tap, only if building from source becomes a problem.
+- **App Store apps not installed**: Brewfile `mas` entries that aren't installed, as not applied. `dotfiles status` didn't check these either.
 
 ## Prior art
 
@@ -93,6 +117,9 @@ Why build: most tools find repos by looking for a `.git` directory, which misses
 - **Owner**: the first path segment under the root.
 - **Repo**: one git repository at `<root>/<owner>/<repo>`. Either a normal clone or a bare repo.
 - **Worktree**: a checked-out working directory. A normal clone has one worktree. A bare repo holds its worktrees as subdirectories, including one for the default branch.
+- **Dotfiles repo**: the working tree of the repo that holds `home/` (mirrors `~`, linked file by file), `home-ignore.txt`, `Brewfile`, and `macos/apps.txt`.
+- **Not tracked**: on this machine, not in the dotfiles repo. Local-only.
+- **Not applied**: in the dotfiles repo, not on this machine. Not local-only; the dotfiles repo's `install.sh` fixes it.
 
 ## Discovery
 
@@ -135,6 +162,54 @@ needs-pull and upstream-deleted are only accurate after a fetch, so drift always
 - Fetch failures (offline, auth) do not stop the run. The repo is marked "fetch failed" with a one-line reason from git, and the rest of its status is still shown, based on the refs already on disk.
 - Fetch never prompts for credentials (`GIT_TERMINAL_PROMPT=0`, empty `GIT_ASKPASS`, ssh `BatchMode=yes`) and gives up on an unreachable ssh host after 10 seconds (ssh `ConnectTimeout=10`).
 - Performance is a later problem (see Later).
+
+## Dotfiles
+
+Each file in `<repo>/home/` (except `.DS_Store`) should be a symlink at the same path under `~`, pointing at that file. For each one:
+
+| Under `~` | Result |
+|---|---|
+| a symlink to the repo's file (compared as written, or after resolving both) | fine |
+| nothing | not applied: missing link |
+| a symlink somewhere else | not applied: wrong link, with its target |
+| a real file or folder | not tracked: in the way of the link |
+
+Then drift walks `~` for what the repo doesn't have:
+
+- At the top of `~`, only names starting with `.` count.
+- A path that matches a glob in `home-ignore.txt` is skipped. Globs are relative to `~`, one per line, `#` starts a comment. `*` and `?` stay within one path segment; `**` crosses segments. A missing `home-ignore.txt` ignores nothing.
+- drift goes into a folder only when `home/` has the same folder, so `~/.config` is listed by what's inside it. Any other folder is listed whole (`~/.aws/`), and only if something inside it isn't ignored, like git.
+- A path whose file is in `home/` is covered by the link check above.
+- A symlink that points into the dotfiles repo is tracked, such as a whole linked folder. Any other symlink is listed.
+- A folder drift can't read is an error, not a silent skip, so nothing local-only is missed. Give the terminal Full Disk Access if that happens under `~`.
+
+## Software
+
+From brew, run at the same time with `HOMEBREW_NO_AUTO_UPDATE=1`:
+
+- `brew bundle list --formula --file <Brewfile>` and `--cask`: what the Brewfile lists.
+- `brew list --formula --full-name` and `brew list --cask`: what's installed.
+- `brew leaves --installed-on-request`: formulae installed on purpose, not as dependencies.
+- `brew info --cask --json=v2 <Brewfile casks>`: the `.app` bundles those casks install.
+
+Formulae and casks compare by short name, so `oven-sh/bun/bun` and `bun` match.
+
+| List | What's in it |
+|---|---|
+| not tracked | leaves not in the Brewfile; installed casks not in the Brewfile; apps nothing covers |
+| not applied | Brewfile formulae and casks that aren't installed |
+
+Apps are the `.app` bundles directly in each `app_dirs` folder (`/Applications` and `~/Applications` by default). An app is covered, in this order, when:
+
+1. a Brewfile cask installs it (by `.app` name)
+2. its bundle ID (`plutil`) starts with `com.apple.`: it came with macOS
+3. it has an App Store receipt and its App Store ID (Spotlight's `kMDItemAppStoreAdamID`, through `mdls`) matches a Brewfile `mas ... id:`
+4. its name matches a Brewfile `mas` name loosely (lowercase letters and digits only, so `Things` matches `Things3.app`), for apps Spotlight has no ID for
+5. `macos/apps.txt` lists it: each line starts with the app's file name, then where to get it
+
+An uncovered app with an App Store receipt is marked "App Store".
+
+Brew missing, a brew command failing, or a missing Brewfile is an error. A missing `apps.txt` or app folder is empty.
 
 ## Status per worktree
 
@@ -184,11 +259,38 @@ tstapleton
 - Clean worktrees are shown.
 - Untracked files and unpushed commits are listed under the worktree, capped (for example 5, then "+12 more").
 
+`drift dotfiles` and `drift software` print a "not tracked" list and a "not applied" list, each left out when empty, or `clean` when both are:
+
+```
+not tracked
+  ~/.aws/
+  ~/.gitconfig  file in the way of the repo's link
+not applied
+  ~/.vimrc      missing link
+  ~/.zshrc      links to ~/old/.zshrc
+```
+
+```
+not tracked
+  brew "llm"
+  cask "slack"
+  Loose.app
+  Things3.app  App Store
+  to add: brew bundle add llm
+  to add: brew bundle add --cask slack
+not applied
+  brew "jq"
+```
+
+Not tracked is yellow, not applied cyan, `clean` green.
+
+Bare `drift` prints each check under a `[repos]`, `[dotfiles]`, `[software]` header, separated by a blank line.
+
 Other formats:
 
 - `--json` for scripting, with a stable schema. Lists are not capped, `fetch_error` keeps git's full message, and each repo and worktree has a `local_only` flag.
 - Exit code: 0 when nothing is local-only, 1 when any local-only work exists, 2 on error. Lets drift run as a check before switching machines.
-- Local-only work is what only exists on this machine: a worktree that is in conflict, uncommitted, untracked, unpushed, or whose upstream is gone; a worktree whose directory is gone; or a stash. Behind, no upstream (with nothing unpushed), detached (with nothing unpushed), and clean are not. A failed fetch does not change the exit code; status is still read from the refs on disk.
+- Local-only work is what only exists on this machine: a worktree that is in conflict, uncommitted, untracked, unpushed, or whose upstream is gone; a worktree whose directory is gone; a stash; or anything in a "not tracked" list. Behind, no upstream (with nothing unpushed), detached (with nothing unpushed), clean, and "not applied" are not. A failed fetch does not change the exit code; status is still read from the refs on disk.
 
 ## CLI
 
@@ -199,7 +301,9 @@ drift repos tstapleton/dotfiles    # one repo
 drift repos dotfiles               # repo name, any owner
 drift repos tstapleton notes       # several filters: repos matching any
 drift repos --json
-drift                              # every check; same as `drift repos` for now
+drift dotfiles                     # dotfiles repo's home/ vs ~
+drift software                     # Brewfile and apps.txt vs what's installed
+drift                              # every check
 drift --help
 drift --version
 ```
@@ -214,7 +318,9 @@ Rules that apply to every subcommand, so later ones fit without changes:
 - One JSON envelope: `{ "version": 1, "command": "repos", "data": ... }`, so scripts can tell which check produced it and the schema can change safely.
 - Subcommands are nouns for what is being checked (`repos`), not verbs.
 
-Bare `drift` runs every check in turn. Its exit code is the highest of the checks' exit codes. With `--json`, it prints one envelope per check in an array.
+Bare `drift` runs every check at the same time and prints them in a fixed order. Its exit code is the highest of the checks' exit codes. With `--json`, it prints one envelope per check in an array. A check that fails prints its error to stderr; the others still print, and the exit code is 2.
+
+JSON data for `dotfiles`: `repo`, `local_only`, `not_tracked` (`path`, `kind`: `file`, `dir`, or `in_the_way`), and `not_applied` (`path`, `state`: `missing` or `wrong_link`, `target`). Paths are absolute. For `software`: `brewfile`, `local_only`, `not_tracked` (`formulae`, `casks`, `apps` with `name`, `path`, `app_store`), and `not_applied` (`formulae`, `casks`).
 
 ## Config
 
@@ -226,6 +332,13 @@ roots = ["~/code"]
 exclude = ["someowner/archived-repo"]
 fetch_concurrency = 8
 max_listed = 5
+
+[dotfiles]
+repo = "~/code/tstapleton/dotfiles"
+
+[software]
+repo = "~/code/tstapleton/dotfiles"
+app_dirs = ["/Applications", "~/Applications"]
 ```
 
 Unknown keys are an error (`#[serde(deny_unknown_fields)]`), so typos don't pass silently.
@@ -235,7 +348,8 @@ Unknown keys are an error (`#[serde(deny_unknown_fields)]`), so typos don't pass
 - A relative `XDG_CONFIG_HOME` is ignored, as the XDG spec says.
 - `roots` entries must be absolute or start with `~/`; a leading `~` is the only expansion. `roots` can't be empty.
 - `exclude` takes the same forms as filters (owner, repo name, `owner/repo`). Excluded repos are skipped before filters and fetching, so a filter can't select them.
-- `fetch_concurrency` must be at least 1. It bounds the whole scan (discovery, fetch, and status), not only fetching.
+- `fetch_concurrency` must be at least 1. It bounds the whole scan (discovery, fetch, and status), not only fetching. The `software` check uses it for its per-app lookups too.
+- `repo` and `app_dirs` entries follow the same path rules as `roots`.
 
 ## Performance
 
@@ -305,6 +419,8 @@ string_slice = "warn"
 - Integration tests build real repos in temp directories: normal clone, bare repo with worktrees, detached HEAD, deleted upstream, never-pushed branch, stash, conflict, unicode paths, prunable worktree, and a local bare "remote" so push and pull states can be produced without a network.
 - Snapshot tests (`insta`) for the tree and JSON output.
 - Relative time takes an injected clock so tests are stable.
+- The `dotfiles` check is tested against temp folders standing in for the repo and `~`.
+- The `software` check runs `brew`, `plutil`, and `mdls` through a trait; unit tests answer from a table, and CLI tests put a fake `brew` script first on `PATH`. Tests never read the real `/Applications` or brew.
 
 ## Development tooling
 
@@ -322,7 +438,7 @@ string_slice = "warn"
 | Dependency audit | `cargo deny` | `npm audit` + license checker |
 | Install | `cargo install --git` / Brewfile `cargo` entry | `npm install -g` from a git URL |
 
-Likely crates: `clap` (CLI args and subcommands), `serde` + `toml` (config), `serde_json` (`--json`), `anyhow` / `thiserror` (errors), `anstream` / `owo-colors` (color), `rayon` or `std::thread` (parallelism), `tempfile` (test fixtures).
+Likely crates: `clap` (CLI args and subcommands), `serde` + `toml` (config), `serde_json` (`--json` and `brew info` output), `globset` (`home-ignore.txt` globs), `anyhow` / `thiserror` (errors), `anstream` / `owo-colors` (color), `rayon` or `std::thread` (parallelism), `tempfile` (test fixtures).
 
 CI runs `fmt --check`, `clippy --all-targets -D warnings`, `nextest`, and `deny`.
 

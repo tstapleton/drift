@@ -22,16 +22,22 @@ pub struct RenderOptions {
     pub max_listed: usize,
 }
 
-const BOLD: Style = Style::new().bold();
-const DIM: Style = Style::new().dimmed();
-const RED: Style = fg(AnsiColor::Red);
-const YELLOW: Style = fg(AnsiColor::Yellow);
-const MAGENTA: Style = fg(AnsiColor::Magenta);
-const CYAN: Style = fg(AnsiColor::Cyan);
-const GREEN: Style = fg(AnsiColor::Green);
+pub(crate) const BOLD: Style = Style::new().bold();
+pub(crate) const DIM: Style = Style::new().dimmed();
+pub(crate) const RED: Style = fg(AnsiColor::Red);
+pub(crate) const YELLOW: Style = fg(AnsiColor::Yellow);
+pub(crate) const MAGENTA: Style = fg(AnsiColor::Magenta);
+pub(crate) const CYAN: Style = fg(AnsiColor::Cyan);
+pub(crate) const GREEN: Style = fg(AnsiColor::Green);
 
 const fn fg(color: AnsiColor) -> Style {
     Style::new().fg_color(Some(anstyle::Color::Ansi(color)))
+}
+
+/// The `[name]` line that bare `drift` prints above each check.
+#[must_use]
+pub fn header(name: &str) -> String {
+    format!("{BOLD}[{name}]{BOLD:#}\n")
 }
 
 /// Space between columns.
@@ -291,11 +297,11 @@ fn short_fetch_reason(reason: &str) -> &str {
 
 /// Display width, counted in characters. Good enough for the names drift
 /// shows; wide (CJK) characters would misalign by one column each.
-fn width(text: &str) -> usize {
+pub(crate) fn width(text: &str) -> usize {
     text.chars().count()
 }
 
-fn pad(text: &str, to: usize) -> String {
+pub(crate) fn pad(text: &str, to: usize) -> String {
     format!("{text}{:1$}", "", to.saturating_sub(width(text)))
 }
 

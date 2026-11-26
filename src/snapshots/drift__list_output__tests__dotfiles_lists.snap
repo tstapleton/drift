@@ -1,0 +1,11 @@
+---
+source: src/list_output.rs
+expression: plain(&render_dotfiles(&dotfiles()))
+---
+not tracked
+  ~/.aws/
+  ~/.config/zed/keymap.json
+  ~/.gitconfig  file in the way of the repo's link
+not applied
+  ~/.vimrc      missing link
+  ~/.zshrc      links to ~/old/.zshrc

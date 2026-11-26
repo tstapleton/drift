@@ -12,6 +12,9 @@ use crate::repos::DEFAULT_CONCURRENCY;
 /// How many untracked files or commits the tree lists before "+N more".
 pub const DEFAULT_MAX_LISTED: usize = 5;
 
+/// Where the dotfiles repo is, unless the config says otherwise.
+pub const DEFAULT_DOTFILES_REPO: &str = "~/code/tstapleton/dotfiles";
+
 /// The config file as written. Unknown keys are errors, so typos don't pass
 /// silently.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -19,6 +22,10 @@ pub const DEFAULT_MAX_LISTED: usize = 5;
 pub struct Config {
     #[serde(default)]
     pub repos: ReposConfig,
+    #[serde(default)]
+    pub dotfiles: DotfilesConfig,
+    #[serde(default)]
+    pub software: SoftwareConfig,
 }
 
 /// The `[repos]` table. Every key is optional.
@@ -40,6 +47,62 @@ impl Default for ReposConfig {
             max_listed: DEFAULT_MAX_LISTED,
         }
     }
+}
+
+/// The `[dotfiles]` table.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct DotfilesConfig {
+    pub repo: String,
+}
+
+impl Default for DotfilesConfig {
+    fn default() -> Self {
+        Self {
+            repo: DEFAULT_DOTFILES_REPO.to_owned(),
+        }
+    }
+}
+
+/// The `[software]` table.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SoftwareConfig {
+    pub repo: String,
+    pub app_dirs: Vec<String>,
+}
+
+impl Default for SoftwareConfig {
+    fn default() -> Self {
+        Self {
+            repo: DEFAULT_DOTFILES_REPO.to_owned(),
+            app_dirs: vec!["/Applications".to_owned(), "~/Applications".to_owned()],
+        }
+    }
+}
+
+/// Every check's settings, ready to use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    pub repos: ReposSettings,
+    pub dotfiles: DotfilesSettings,
+    pub software: SoftwareSettings,
+}
+
+/// The `dotfiles` settings, ready to use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DotfilesSettings {
+    /// The dotfiles repo's working tree. Absolute, `~` expanded.
+    pub repo: PathBuf,
+}
+
+/// The `software` settings, ready to use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SoftwareSettings {
+    /// The dotfiles repo's working tree. Absolute, `~` expanded.
+    pub repo: PathBuf,
+    /// Folders whose `.app` bundles are checked. Absolute, `~` expanded.
+    pub app_dirs: Vec<PathBuf>,
 }
 
 /// The `repos` settings, ready to use.
@@ -111,7 +174,7 @@ pub fn locate(explicit: Option<&Path>, xdg_config_home: Option<&OsStr>, home: &P
 ///
 /// Fails when the file can't be read, isn't valid TOML, has unknown keys
 /// or wrong types, or has a value drift can't use.
-pub fn load(location: &Location, home: &Path) -> Result<ReposSettings, ConfigError> {
+pub fn load(location: &Location, home: &Path) -> Result<Settings, ConfigError> {
     let config = match std::fs::read_to_string(&location.path) {
         Ok(text) => parse(&text).map_err(|source| ConfigError::Parse {
             path: location.path.clone(),
@@ -127,7 +190,7 @@ pub fn load(location: &Location, home: &Path) -> Result<ReposSettings, ConfigErr
             });
         }
     };
-    settings(&config.repos, home).map_err(|message| ConfigError::Invalid {
+    settings(&config, home).map_err(|message| ConfigError::Invalid {
         path: location.path.clone(),
         message,
     })
@@ -137,8 +200,38 @@ fn parse(text: &str) -> Result<Config, toml::de::Error> {
     toml::from_str(text)
 }
 
-/// Checks the values and expands `~` in roots.
-fn settings(repos: &ReposConfig, home: &Path) -> Result<ReposSettings, String> {
+/// Checks the values and expands `~` in paths.
+fn settings(config: &Config, home: &Path) -> Result<Settings, String> {
+    Ok(Settings {
+        repos: repos_settings(&config.repos, home)?,
+        dotfiles: DotfilesSettings {
+            repo: absolute("dotfiles.repo", &config.dotfiles.repo, home)?,
+        },
+        software: SoftwareSettings {
+            repo: absolute("software.repo", &config.software.repo, home)?,
+            app_dirs: config
+                .software
+                .app_dirs
+                .iter()
+                .map(|dir| absolute("software.app_dirs entry", dir, home))
+                .collect::<Result<_, _>>()?,
+        },
+    })
+}
+
+/// `path` with `~` expanded, or an error naming `key` when it isn't absolute.
+fn absolute(key: &str, path: &str, home: &Path) -> Result<PathBuf, String> {
+    let expanded = expand_home(path, home);
+    if expanded.is_absolute() {
+        Ok(expanded)
+    } else {
+        Err(format!(
+            "{key} {path:?} must be an absolute path or start with ~/"
+        ))
+    }
+}
+
+fn repos_settings(repos: &ReposConfig, home: &Path) -> Result<ReposSettings, String> {
     if repos.fetch_concurrency == 0 {
         return Err("fetch_concurrency must be at least 1".into());
     }
@@ -148,16 +241,7 @@ fn settings(repos: &ReposConfig, home: &Path) -> Result<ReposSettings, String> {
     let roots = repos
         .roots
         .iter()
-        .map(|root| {
-            let path = expand_home(root, home);
-            if path.is_absolute() {
-                Ok(path)
-            } else {
-                Err(format!(
-                    "root {root:?} must be an absolute path or start with ~/"
-                ))
-            }
-        })
+        .map(|root| absolute("root", root, home))
         .collect::<Result<Vec<_>, _>>()?;
     let exclude = repos
         .exclude
@@ -247,12 +331,21 @@ mod tests {
     fn empty_file_gives_the_spec_defaults() {
         let config = parse("").unwrap();
         assert_eq!(
-            settings(&config.repos, home()),
-            Ok(ReposSettings {
-                roots: vec!["/Users/t/code".into()],
-                exclude: vec![],
-                workers: 8,
-                max_listed: 5,
+            settings(&config, home()),
+            Ok(Settings {
+                repos: ReposSettings {
+                    roots: vec!["/Users/t/code".into()],
+                    exclude: vec![],
+                    workers: 8,
+                    max_listed: 5,
+                },
+                dotfiles: DotfilesSettings {
+                    repo: "/Users/t/code/tstapleton/dotfiles".into(),
+                },
+                software: SoftwareSettings {
+                    repo: "/Users/t/code/tstapleton/dotfiles".into(),
+                    app_dirs: vec!["/Applications".into(), "/Users/t/Applications".into()],
+                },
             })
         );
     }
@@ -267,9 +360,16 @@ roots = ["~/code"]
 exclude = ["someowner/archived-repo"]
 fetch_concurrency = 8
 max_listed = 5
+
+[dotfiles]
+repo = "~/code/tstapleton/dotfiles"
+
+[software]
+repo = "~/code/tstapleton/dotfiles"
+app_dirs = ["/Applications", "~/Applications"]
 "#;
         let config = parse(text).unwrap();
-        let settings = settings(&config.repos, home()).unwrap();
+        let settings = settings(&config, home()).unwrap().repos;
         assert_eq!(settings.roots, [PathBuf::from("/Users/t/code")]);
         assert_eq!(
             settings.exclude,
@@ -281,7 +381,7 @@ max_listed = 5
     fn partial_table_keeps_defaults_for_the_rest() {
         let config =
             parse("[repos]\nmax_listed = 2\nroots = [\"/srv/code\", \"~/work\"]\n").unwrap();
-        let settings = settings(&config.repos, home()).unwrap();
+        let settings = settings(&config, home()).unwrap().repos;
         assert_eq!(settings.max_listed, 2);
         assert_eq!(settings.workers, 8);
         assert_eq!(
@@ -298,6 +398,8 @@ max_listed = 5
             "colour = true\n",
             "[repos]\nroots = \"~/code\"\n",
             "[repos]\nfetch_concurrency = -1\n",
+            "[dotfiles]\nhome = \"~\"\n",
+            "[software]\napp_dirs = \"/Applications\"\n",
         ] {
             assert!(parse(text).is_err(), "accepted {text:?}");
         }
@@ -305,7 +407,7 @@ max_listed = 5
 
     #[test]
     fn unusable_values_are_errors() {
-        let bad = |repos: ReposConfig| settings(&repos, home()).unwrap_err();
+        let bad = |repos: ReposConfig| repos_settings(&repos, home()).unwrap_err();
         let defaults = ReposConfig::default;
 
         assert_eq!(
@@ -335,6 +437,29 @@ max_listed = 5
                 ..defaults()
             }),
             InvalidPattern("a/b/c".into()).to_string()
+        );
+    }
+
+    #[test]
+    fn dotfiles_and_software_paths_expand_and_must_be_absolute() {
+        let config = parse(
+            "[dotfiles]\nrepo = \"/srv/dots\"\n[software]\nrepo = \"~/dots\"\napp_dirs = []\n",
+        )
+        .unwrap();
+        let loaded = settings(&config, home()).unwrap();
+        assert_eq!(loaded.dotfiles.repo, PathBuf::from("/srv/dots"));
+        assert_eq!(loaded.software.repo, PathBuf::from("/Users/t/dots"));
+        assert_eq!(loaded.software.app_dirs, Vec::<PathBuf>::new());
+
+        let config = parse("[dotfiles]\nrepo = \"dots\"\n").unwrap();
+        assert_eq!(
+            settings(&config, home()).unwrap_err(),
+            "dotfiles.repo \"dots\" must be an absolute path or start with ~/"
+        );
+        let config = parse("[software]\napp_dirs = [\"Apps\"]\n").unwrap();
+        assert_eq!(
+            settings(&config, home()).unwrap_err(),
+            "software.app_dirs entry \"Apps\" must be an absolute path or start with ~/"
         );
     }
 }

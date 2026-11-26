@@ -1,17 +1,22 @@
-//! drift: show what exists on this machine but not on the remote.
+//! drift: show what exists on this machine but not on the remote or in the
+//! dotfiles repo.
 //!
 //! The binary in `main.rs` is a thin wrapper; the logic lives here so
 //! integration tests can call it directly.
 
+pub mod config;
 pub mod discovery;
+pub mod dotfiles;
 pub mod filter;
 pub mod git;
 pub mod json;
+pub mod lines;
+pub mod list_output;
 pub mod output;
 pub mod pool;
 pub mod repos;
+pub mod software;
 pub mod status;
 
-pub mod config;
 #[cfg(test)]
 mod test_support;
