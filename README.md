@@ -30,17 +30,17 @@ drift only reads, with two exceptions. `git fetch --prune` runs on every repo so
 ## Install
 
 ```sh
-cargo install --git https://github.com/tstapleton/drift
+brew install tstapleton/tap/drift
 ```
 
-Or from a checkout: `cargo install --path .`. Both put `drift` in `~/.cargo/bin`, which needs to be on your `PATH`.
-
-With Homebrew Bundle, add this to a Brewfile:
+Or in a Brewfile:
 
 ```ruby
-brew "rustup"
-cargo "drift", source: "https://github.com/tstapleton/drift"
+tap "tstapleton/tap"
+brew "drift"
 ```
+
+The formula builds drift from source; Homebrew installs Rust for the build. `brew upgrade drift` picks up new releases.
 
 ## Usage
 
@@ -214,6 +214,8 @@ Rust, pinned in `rust-toolchain.toml`. `SPEC.md` is the source of truth for what
 
 Tools: `brew install rustup cargo-nextest cargo-deny`.
 
+To try a local build, `cargo install --path .` puts `drift` in `~/.cargo/bin`, which needs to come before Homebrew's `bin` on your `PATH`.
+
 Before calling anything done, run the same four checks CI runs:
 
 ```sh
@@ -222,6 +224,22 @@ cargo clippy --all-targets -- -D warnings
 cargo nextest run
 cargo deny check
 ```
+
+### Pushing and releasing
+
+Every push to `main` that passes CI is released. The `release` job in `.github/workflows/ci.yml` bumps the patch version in `Cargo.toml` and `Cargo.lock`, commits `Release vX.Y.Z` to `main`, tags it, creates a GitHub release, and updates the formula in [`tstapleton/homebrew-tap`](https://github.com/tstapleton/homebrew-tap).
+
+That bump commit means your local `main` is one commit behind after every push. Pull before the next push:
+
+```sh
+git pull --rebase
+```
+
+(`git config pull.rebase true` makes plain `git pull` do this.) Otherwise the push is rejected, or a merge commit ends up on `main`.
+
+For a minor or major release, set the version in `Cargo.toml` yourself (say `0.2.0`), run `cargo check` to update `Cargo.lock`, and push. A version that isn't tagged yet is released as is, without a bump.
+
+The job needs the `HOMEBREW_TAP_TOKEN` secret: a fine-grained token with contents write access to the tap repo only.
 
 Tests build real git repos in temp directories, including a local bare repo as the remote. `dotfiles` tests use temp folders for the repo and `~`; `software` tests answer brew from a table or a fake `brew` script, never the real machine. Output is covered by [insta](https://insta.rs) snapshots in `src/snapshots/`; review changes with `cargo insta review` (`cargo install cargo-insta`) or by diffing the `.snap.new` files.
 

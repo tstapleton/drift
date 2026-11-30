@@ -26,3 +26,69 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo nextest run
       - run: cargo deny check
+
+  # Every push to main that passes the checks is a release. See "Releasing" in SPEC.md.
+  release:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # One release at a time, in push order.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Bump version, tag, and push
+        id: version
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          current=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if git rev-parse -q --verify "refs/tags/v$current" >/dev/null; then
+            IFS=. read -r major minor patch <<<"$current"
+            version="$major.$minor.$((patch + 1))"
+            sed -i.bak "s/^version = \"$current\"$/version = \"$version\"/" Cargo.toml
+            rm Cargo.toml.bak
+            # Rewrites only drift's own entry in Cargo.lock.
+            cargo update --workspace
+            git commit -am "Release v$version"
+          else
+            version="$current"
+          fi
+
+          git tag "v$version"
+          git push --atomic origin HEAD:main "v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: gh release create "v$VERSION" --title "v$VERSION" --generate-notes
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tstapleton/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+
+      - name: Update the Homebrew formula
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        working-directory: tap
+        run: |
+          set -euo pipefail
+          url="https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/v$VERSION.tar.gz"
+          sha=$(curl -fsSL "$url" | sha256sum | cut -d ' ' -f 1)
+          sed -i "s|^  url \".*\"$|  url \"$url\"|; s|^  sha256 \".*\"$|  sha256 \"$sha\"|" Formula/drift.rb
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "drift $VERSION"
+          git push
