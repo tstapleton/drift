@@ -116,7 +116,7 @@ Review a file first, then adopt it:
 drift dotfiles adopt ~/.config/ghostty/config
 ```
 
-`adopt` moves the file to the same place under `<repo>/home/` and links it back. Give it a folder and it adopts each file inside, leaving the folder itself in place. It shows what it will move and asks before it changes anything. It skips `.DS_Store` files, paths in `home.ignore`, files already in the repo, and symlinks that point outside the repo. It doesn't commit; that's up to you. Exit code 0 means everything was adopted, 1 means something was skipped or you said no.
+`adopt` moves the file to the same place under `<repo>/home/` and links it back. Give it a folder and it adopts each file inside, leaving the folder itself in place. It shows what it will move and asks before it changes anything. It skips `.DS_Store` files, paths inside the dotfiles repo, paths in `home.ignore`, files already in the repo, and symlinks that point outside the repo. It doesn't commit; that's up to you. Exit code 0 means everything was adopted, 1 means something was skipped or you said no.
 
 ```
 not tracked

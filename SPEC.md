@@ -197,7 +197,7 @@ Then drift walks `~` for what the repo doesn't have:
 
 - A relative path is taken from the current folder.
 - A folder is adopted file by file. The folder itself stays a real folder under `~`, and each file inside becomes a symlink.
-- Skipped with a `skip:` line on stderr: a path that doesn't exist, isn't inside `~`, matches `home.ignore` (or sits in a folder that does), already exists in the repo, or is a symlink pointing outside the repo.
+- Skipped with a `skip:` line on stderr: a path that doesn't exist, isn't inside `~`, is inside the dotfiles repo (named directly or reached through a link), matches `home.ignore` (or sits in a folder that does), already exists in the repo, or is a symlink pointing outside the repo.
 - Left alone without a message: `.DS_Store` files, ignored paths inside a folder being adopted, and symlinks into the repo (already adopted).
 - It prints what it will move and asks `[y/N]` on stdin before changing anything. Anything but `y` or `yes` cancels.
 - It creates folders under `<repo>/home/` as needed, then moves each file and links it back. If one fails, it stops; files already moved stay adopted.

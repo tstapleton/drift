@@ -33,6 +33,8 @@ pub enum Skip {
     Missing(PathBuf),
     /// Not inside `~`, or `~` itself.
     OutsideHome(PathBuf),
+    /// Inside the dotfiles repo, named directly or reached through a link.
+    InsideRepo(PathBuf),
     /// Matches a glob in `home.ignore`.
     Ignored(PathBuf),
     /// The repo already has a file or folder at this path.
@@ -107,6 +109,7 @@ pub fn plan(
         // resolves to the real one.
         real_home: home.canonicalize().unwrap_or_else(|_| home.to_path_buf()),
         repo,
+        real_repo: repo.canonicalize().unwrap_or_else(|_| repo.to_path_buf()),
         repo_home: &repo_home,
         ignore: &read_globs(ignore_file)?,
     };
@@ -125,10 +128,21 @@ pub fn plan(
     Ok(plan)
 }
 
+/// Where a path the user named is.
+enum Place {
+    /// Inside `~`, relative to it.
+    Home(PathBuf),
+    /// Inside the dotfiles repo.
+    Repo,
+    /// Not inside `~`, or `~` itself.
+    Outside,
+}
+
 struct Planner<'a> {
     home: &'a Path,
     real_home: PathBuf,
     repo: &'a Path,
+    real_repo: PathBuf,
     repo_home: &'a Path,
     ignore: &'a GlobSet,
 }
@@ -144,9 +158,16 @@ impl Planner<'_> {
             Kind::Symlink => return self.link(path, plan),
             Kind::File | Kind::Dir => {}
         }
-        let Some(rel) = self.relative(path)? else {
-            plan.skipped.push(Skip::OutsideHome(path.to_path_buf()));
-            return Ok(());
+        let rel = match self.relative(path)? {
+            Place::Home(rel) => rel,
+            Place::Repo => {
+                plan.skipped.push(Skip::InsideRepo(path.to_path_buf()));
+                return Ok(());
+            }
+            Place::Outside => {
+                plan.skipped.push(Skip::OutsideHome(path.to_path_buf()));
+                return Ok(());
+            }
         };
         // `.cache` in home.ignore covers `~/.cache/x/y` too.
         if rel
@@ -163,21 +184,28 @@ impl Planner<'_> {
         }
     }
 
-    /// `path` relative to `~`, or `None` when it isn't inside `~`. Resolves
-    /// the folders above it, but not `path` itself.
-    fn relative(&self, path: &Path) -> Result<Option<PathBuf>, AdoptError> {
+    /// Where `path` is. Resolves the folders above it, but not `path`
+    /// itself.
+    fn relative(&self, path: &Path) -> Result<Place, AdoptError> {
         let resolved = match (path.parent(), path.file_name()) {
             (Some(parent), Some(name)) => canonical(parent)?.join(name),
             _ => canonical(path)?,
         };
+        // The repo usually sits under ~, so it's checked first.
+        if [self.repo, &self.real_repo]
+            .iter()
+            .any(|repo| resolved.starts_with(repo))
+        {
+            return Ok(Place::Repo);
+        }
         for home in [self.home, &self.real_home] {
             if let Ok(rel) = resolved.strip_prefix(home)
                 && !rel.as_os_str().is_empty()
             {
-                return Ok(Some(rel.to_path_buf()));
+                return Ok(Place::Home(rel.to_path_buf()));
             }
         }
-        Ok(None)
+        Ok(Place::Outside)
     }
 
     /// Adds each file in `~/<dir>`. Ignored paths and `.DS_Store` files
@@ -278,6 +306,7 @@ pub fn describe(skip: &Skip, home: &Path) -> String {
     match skip {
         Skip::Missing(path) => format!("{} doesn't exist", t(path)),
         Skip::OutsideHome(path) => format!("{} isn't inside ~", t(path)),
+        Skip::InsideRepo(path) => format!("{} is inside the dotfiles repo", t(path)),
         Skip::Ignored(path) => format!("{} is in home.ignore", t(path)),
         Skip::InRepo(path) => format!("{} is already in the repo", t(path)),
         Skip::LinksElsewhere { path, target } => {
@@ -463,6 +492,26 @@ mod tests {
     }
 
     #[test]
+    fn paths_inside_the_repo_are_skipped_even_through_a_link() {
+        let s = Setup::new();
+        let in_repo = s.repo_file(".zshrc");
+        s.repo_file(".config/git/config");
+        fs::create_dir_all(s.home.join(".config")).unwrap();
+        symlink(s.repo.join("home/.config/git"), s.home.join(".config/git")).unwrap();
+
+        let plan = s.plan(&[&in_repo.display().to_string(), ".config/git/config"]);
+
+        assert_eq!(files(&plan), Vec::<String>::new());
+        assert_eq!(
+            plan.skipped,
+            [
+                Skip::InsideRepo(in_repo),
+                Skip::InsideRepo(s.home.join(".config/git/config")),
+            ]
+        );
+    }
+
+    #[test]
     fn ignored_paths_are_skipped_when_named_and_left_alone_inside_a_folder() {
         let s = Setup::new();
         fs::write(s.ignore_file(), ".codex/*.json\n.cache\n").unwrap();
@@ -515,5 +564,51 @@ mod tests {
             assert_eq!(fs::read_link(s.home.join(path)).unwrap(), in_repo);
         }
         assert!(s.home.join(".config/zed").is_dir());
+    }
+
+    #[test]
+    fn the_plan_lists_each_file_under_home() {
+        let home = Path::new("/Users/me");
+        let repo = Path::new("/Users/me/code/me/dotfiles");
+        let files = [
+            PathBuf::from(".npmrc"),
+            PathBuf::from(".config/zed/settings.json"),
+        ];
+
+        insta::assert_snapshot!(render_plan(&files, home, repo), @r"
+        Move into ~/code/me/dotfiles/home and link back:
+          ~/.npmrc
+          ~/.config/zed/settings.json
+        ");
+    }
+
+    #[test]
+    fn each_skip_is_one_line_with_paths_under_home_shortened() {
+        let home = Path::new("/Users/me");
+        let skips = [
+            Skip::Missing(home.join(".nope")),
+            Skip::OutsideHome(PathBuf::from("/etc/hosts")),
+            Skip::InsideRepo(home.join("code/me/dotfiles/README.md")),
+            Skip::Ignored(home.join(".cache/x")),
+            Skip::InRepo(home.join(".gitconfig")),
+            Skip::LinksElsewhere {
+                path: home.join(".vimrc"),
+                target: PathBuf::from("/opt/vim/vimrc"),
+            },
+        ];
+
+        let lines: Vec<String> = skips.iter().map(|skip| describe(skip, home)).collect();
+
+        assert_eq!(
+            lines,
+            [
+                "~/.nope doesn't exist",
+                "/etc/hosts isn't inside ~",
+                "~/code/me/dotfiles/README.md is inside the dotfiles repo",
+                "~/.cache/x is in home.ignore",
+                "~/.gitconfig is already in the repo",
+                "~/.vimrc is a symlink to /opt/vim/vimrc",
+            ]
+        );
     }
 }
