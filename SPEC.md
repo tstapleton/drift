@@ -1,6 +1,6 @@
-# drift: spec (draft)
+# drift: spec
 
-Status: draft, 2026-11-25
+Status: in progress, 2026-11-29
 
 ## Purpose
 
@@ -46,7 +46,6 @@ One command acts on what a check found: `drift dotfiles adopt <path>...` moves f
 | Comparing two machines | non-goal |
 
 ## Goals (`drift repos`)
-
 
 - Run from any directory. The config names the root(s) to scan.
 - Config lives in `$XDG_CONFIG_HOME/drift/config.toml`, falling back to `~/.config/drift/config.toml`.
