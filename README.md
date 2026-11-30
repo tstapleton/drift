@@ -106,7 +106,7 @@ not applied
   ~/.vimrc      missing link
 ```
 
-`drift dotfiles` expects each file in `<repo>/home/` to be symlinked at the same path under `~`. It walks `~` for dotfiles the repo doesn't have, skipping globs listed in `home.ignore` (see Config). It goes into a folder only when `home/` has the same folder, so `~/.config` is listed by what's inside it. A real file where a link should be counts as not tracked, since it may hold changes.
+`drift dotfiles` expects each file in `<repo>/home/` to be symlinked at the same path under `~`. It walks `~` for dotfiles the repo doesn't have, skipping globs listed in `home.ignore` (see Config). It goes into a folder only when `home/` has the same folder, so `~/.config` is listed by what's inside it. A real file where a link should be counts as not tracked, since it may hold changes. Only files are linked: a symlink to a folder in the repo is an error.
 
 ### Adopt
 
@@ -232,6 +232,7 @@ Tests build real git repos in temp directories, including a local bare repo as t
 | `src/repos.rs` | the `repos` check: discover, filter, fetch, status |
 | `src/dotfiles.rs` | the `dotfiles` check: links and untracked dotfiles |
 | `src/adopt.rs` | `dotfiles adopt`: plans, then moves files into the repo and links them back |
+| `src/fs.rs` | file helpers shared by `dotfiles` and `adopt` |
 | `src/software.rs` | the `software` check: brew and apps, plus the runner for `brew`, `plutil`, `mdls` |
 | `src/lines.rs` | reads ignore files and other line-based lists |
 | `src/pool.rs` | bounded worker pool |

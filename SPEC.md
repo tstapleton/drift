@@ -187,7 +187,8 @@ Then drift walks `~` for what the repo doesn't have:
 - A path that matches a glob in `home.ignore` is skipped. Globs are relative to `~`.
 - drift goes into a folder only when `home/` has the same folder, so `~/.config` is listed by what's inside it. Any other folder is listed whole (`~/.aws/`), and only if something inside it isn't ignored, like git.
 - A path whose file is in `home/` is covered by the link check above.
-- A symlink that points into the dotfiles repo is tracked, such as a whole linked folder. Any other symlink is listed.
+- A symlink that points to a file in the dotfiles repo is tracked. Any other symlink is listed.
+- Only files are linked, never folders. A symlink to a folder in the dotfiles repo is an error (exit 2) that names it, so it can be replaced with links to each file.
 - A folder drift can't read is an error, not a silent skip, so nothing local-only is missed. Give the terminal Full Disk Access if that happens under `~`.
 
 ## Adopt

@@ -78,6 +78,12 @@ pub enum DotfilesError {
     #[error("dotfiles repo {} has no home/ folder", repo.display())]
     NoHomeFolder { repo: PathBuf },
 
+    #[error(
+        "{} is a symlink to a folder in the dotfiles repo; link each file instead",
+        path.display()
+    )]
+    LinkedFolder { path: PathBuf },
+
     #[error(transparent)]
     Ignore(#[from] IgnoreFileError),
 }
@@ -102,8 +108,18 @@ pub fn check(
     }
     let ignore = read_globs(ignore_file)?;
 
-    let mut not_applied = Vec::new();
+    // The walk runs first: it stops at a folder linked into the repo,
+    // which would make every file inside look in the way of its link.
     let mut not_tracked = Vec::new();
+    let walk = Walk {
+        home,
+        repo,
+        repo_home: &repo_home,
+        ignore: &ignore,
+    };
+    walk.untracked(Path::new(""), &mut not_tracked)?;
+
+    let mut not_applied = Vec::new();
     for path in repo_files(&repo_home, Path::new(""))? {
         let expected = repo_home.join(&path);
         let at_home = home.join(&path);
@@ -127,14 +143,6 @@ pub fn check(
             }),
         }
     }
-
-    let walk = Walk {
-        home,
-        repo,
-        repo_home: &repo_home,
-        ignore: &ignore,
-    };
-    walk.untracked(Path::new(""), &mut not_tracked)?;
     not_tracked.sort_by(|a, b| a.path.cmp(&b.path));
 
     Ok(DotfilesReport {
@@ -173,9 +181,13 @@ impl Walk<'_> {
                 // Tracked files are covered by the link check.
                 (Kind::File | Kind::Symlink, _) | (_, Kind::Missing) => {}
                 (Kind::Dir, Kind::Dir) => self.untracked(&path, found)?,
-                // A link into the repo is tracked, such as a whole linked
-                // folder.
-                (_, Kind::Symlink) if points_into(&at_home, self.repo)? => {}
+                // A link into the repo is tracked, unless it's a folder:
+                // only files are linked.
+                (_, Kind::Symlink) if points_into(&at_home, self.repo)? => {
+                    if at_home.is_dir() {
+                        return Err(DotfilesError::LinkedFolder { path: at_home });
+                    }
+                }
                 (_, Kind::Dir) => {
                     if self.has_unignored(&path)? {
                         found.push(Untracked {
@@ -413,14 +425,32 @@ mod tests {
     }
 
     #[test]
-    fn a_link_into_the_repo_is_tracked_and_one_elsewhere_is_not() {
+    fn a_link_to_a_file_in_the_repo_is_tracked_and_one_elsewhere_is_not() {
         let s = Setup::new();
-        fs::create_dir_all(s.repo.join("skills")).unwrap();
-        symlink(s.repo.join("skills"), s.home.join(".skills")).unwrap();
+        fs::write(s.repo.join("README.md"), "x").unwrap();
+        symlink(s.repo.join("README.md"), s.home.join(".readme")).unwrap();
         let elsewhere = s.home_file("elsewhere");
         symlink(elsewhere, s.home.join(".linked")).unwrap();
 
         assert_eq!(s.untracked(), [(".linked".into(), File)]);
+    }
+
+    #[test]
+    fn a_link_to_a_folder_in_the_repo_is_an_error() {
+        let s = Setup::new();
+        s.repo_file(".config/git/config");
+        fs::create_dir_all(s.home.join(".config")).unwrap();
+        symlink(s.repo.join("home/.config/git"), s.home.join(".config/git")).unwrap();
+
+        let err = check(&s.repo, &s.home, &s.ignore_file()).unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "{} is a symlink to a folder in the dotfiles repo; link each file instead",
+                s.home.join(".config/git").display()
+            )
+        );
     }
 
     #[test]
