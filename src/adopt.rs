@@ -13,7 +13,7 @@ use std::os::unix::fs::symlink;
 use globset::GlobSet;
 
 use crate::dotfiles::DotfilesError;
-use crate::fs::{Kind, ReadError, canonical, kind_of, link_target, list, points_into, tilde};
+use crate::fs::{Kind, ReadError, canonical, kind_of, link_target, points_into, tilde};
 use crate::lines::{IgnoreFileError, read_globs};
 
 /// What adopting the given paths would do.
@@ -39,6 +39,8 @@ pub enum Skip {
     Ignored(PathBuf),
     /// The repo already has a file or folder at this path.
     InRepo(PathBuf),
+    /// A folder. Only files are adopted, each named on its own.
+    Folder(PathBuf),
     /// A symlink that points outside the repo.
     LinksElsewhere { path: PathBuf, target: PathBuf },
 }
@@ -80,8 +82,7 @@ pub enum AdoptError {
 }
 
 /// Works out which files adopting `paths` would move. A relative path is
-/// taken from `cwd`. A folder is adopted file by file; the folder itself
-/// stays. Skips `.DS_Store` files, files the repo already has, paths that
+/// taken from `cwd`. Skips folders, files the repo already has, paths that
 /// match `ignore_file`, and symlinks that point outside the repo (ones into
 /// it are already adopted). Reads only.
 ///
@@ -178,10 +179,10 @@ impl Planner<'_> {
             return Ok(());
         }
         if kind_of(path)? == Kind::Dir {
-            self.folder(&rel, plan)
-        } else {
-            self.file(rel, plan)
+            plan.skipped.push(Skip::Folder(self.home.join(rel)));
+            return Ok(());
         }
+        self.file(rel, plan)
     }
 
     /// Where `path` is. Resolves the folders above it, but not `path`
@@ -206,28 +207,6 @@ impl Planner<'_> {
             }
         }
         Ok(Place::Outside)
-    }
-
-    /// Adds each file in `~/<dir>`. Ignored paths and `.DS_Store` files
-    /// are left alone without a message.
-    fn folder(&self, dir: &Path, plan: &mut Plan) -> Result<(), AdoptError> {
-        for name in list(&self.home.join(dir))? {
-            if name == ".DS_Store" {
-                continue;
-            }
-            let path = dir.join(name);
-            if self.ignore.is_match(&path) {
-                continue;
-            }
-            let at_home = self.home.join(&path);
-            match kind_of(&at_home)? {
-                Kind::Dir => self.folder(&path, plan)?,
-                Kind::Symlink => self.link(&at_home, plan)?,
-                Kind::File => self.file(path, plan)?,
-                Kind::Missing => {}
-            }
-        }
-        Ok(())
     }
 
     /// A symlink into the repo is already adopted; any other is skipped.
@@ -309,6 +288,7 @@ pub fn describe(skip: &Skip, home: &Path) -> String {
         Skip::InsideRepo(path) => format!("{} is inside the dotfiles repo", t(path)),
         Skip::Ignored(path) => format!("{} is in home.ignore", t(path)),
         Skip::InRepo(path) => format!("{} is already in the repo", t(path)),
+        Skip::Folder(path) => format!("{} is a folder; adopt the files in it", t(path)),
         Skip::LinksElsewhere { path, target } => {
             format!("{} is a symlink to {}", t(path), t(target))
         }
@@ -397,29 +377,30 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_is_planned_file_by_file_without_ds_store() {
+    fn a_folder_is_skipped() {
         let s = Setup::new();
         s.home_file(".config/zed/settings.json");
-        s.home_file(".config/zed/themes/dark.json");
-        s.home_file(".config/zed/.DS_Store");
 
-        let plan = s.plan(&[".config/zed/"]);
+        let plan = s.plan(&[".config/zed/", ".config"]);
 
+        assert_eq!(files(&plan), Vec::<String>::new());
         assert_eq!(
-            files(&plan),
-            [".config/zed/settings.json", ".config/zed/themes/dark.json"]
+            plan.skipped,
+            [
+                Skip::Folder(s.home.join(".config/zed")),
+                Skip::Folder(s.home.join(".config")),
+            ]
         );
-        assert_eq!(plan.skipped, []);
     }
 
     #[test]
     fn a_path_given_twice_is_planned_once() {
         let s = Setup::new();
-        s.home_file(".config/zed/settings.json");
+        s.home_file(".npmrc");
 
-        let plan = s.plan(&[".config/zed", ".config/zed/settings.json"]);
+        let plan = s.plan(&[".npmrc", "./.npmrc"]);
 
-        assert_eq!(files(&plan), [".config/zed/settings.json"]);
+        assert_eq!(files(&plan), [".npmrc"]);
     }
 
     #[test]
@@ -431,7 +412,11 @@ mod tests {
         s.home_file(".config/zed/keymap.json");
         s.repo_file(".config/zed/keymap.json");
 
-        let plan = s.plan(&[".gitconfig", ".config/zed"]);
+        let plan = s.plan(&[
+            ".gitconfig",
+            ".config/zed/settings.json",
+            ".config/zed/keymap.json",
+        ]);
 
         assert_eq!(files(&plan), [".config/zed/settings.json"]);
         assert_eq!(
@@ -455,7 +440,13 @@ mod tests {
         symlink(&repo_keymap, s.home.join(".config/zed/keymap.json")).unwrap();
         symlink(&elsewhere, s.home.join(".config/zed/vimrc")).unwrap();
 
-        let plan = s.plan(&[".zshrc", ".vimrc", ".config/zed"]);
+        let plan = s.plan(&[
+            ".zshrc",
+            ".vimrc",
+            ".config/zed/settings.json",
+            ".config/zed/keymap.json",
+            ".config/zed/vimrc",
+        ]);
 
         assert_eq!(files(&plan), [".config/zed/settings.json"]);
         assert_eq!(
@@ -512,14 +503,14 @@ mod tests {
     }
 
     #[test]
-    fn ignored_paths_are_skipped_when_named_and_left_alone_inside_a_folder() {
+    fn ignored_paths_are_skipped() {
         let s = Setup::new();
         fs::write(s.ignore_file(), ".codex/*.json\n.cache\n").unwrap();
         s.home_file(".codex/config.toml");
         s.home_file(".codex/auth.json");
         s.home_file(".cache/x/y");
 
-        let plan = s.plan(&[".codex", ".codex/auth.json", ".cache/x/y"]);
+        let plan = s.plan(&[".codex/config.toml", ".codex/auth.json", ".cache/x/y"]);
 
         assert_eq!(files(&plan), [".codex/config.toml"]);
         assert_eq!(
@@ -554,7 +545,7 @@ mod tests {
         let s = Setup::new();
         s.home_file(".npmrc");
         s.home_file(".config/zed/settings.json");
-        let plan = s.plan(&[".npmrc", ".config/zed"]);
+        let plan = s.plan(&[".npmrc", ".config/zed/settings.json"]);
 
         apply(&plan.files, &s.home, &s.repo).unwrap();
 
@@ -591,6 +582,7 @@ mod tests {
             Skip::InsideRepo(home.join("code/me/dotfiles/README.md")),
             Skip::Ignored(home.join(".cache/x")),
             Skip::InRepo(home.join(".gitconfig")),
+            Skip::Folder(home.join(".aws")),
             Skip::LinksElsewhere {
                 path: home.join(".vimrc"),
                 target: PathBuf::from("/opt/vim/vimrc"),
@@ -607,6 +599,7 @@ mod tests {
                 "~/code/me/dotfiles/README.md is inside the dotfiles repo",
                 "~/.cache/x is in home.ignore",
                 "~/.gitconfig is already in the repo",
+                "~/.aws is a folder; adopt the files in it",
                 "~/.vimrc is a symlink to /opt/vim/vimrc",
             ]
         );

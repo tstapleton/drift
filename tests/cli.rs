@@ -193,7 +193,8 @@ fn adopt_moves_files_into_the_repo_and_links_them_back_after_yes() {
 
     let output = drift_on(&fx, &config)
         .current_dir(&home)
-        .args(["dotfiles", "adopt", ".npmrc", ".config/zed/"])
+        .args(["dotfiles", "adopt", ".npmrc", ".config/zed/settings.json"])
+        .arg(".config/zed/")
         .arg(home.join(".nope"))
         .write_stdin("y\n")
         .assert()
@@ -210,7 +211,8 @@ fn adopt_moves_files_into_the_repo_and_links_them_back_after_yes() {
     );
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
-        "skip: ~/.nope doesn't exist\n"
+        "skip: ~/.config/zed is a folder; adopt the files in it\n\
+         skip: ~/.nope doesn't exist\n"
     );
     for path in [".npmrc", ".config/zed/settings.json"] {
         let in_repo = home.join("dots/home").join(path);
