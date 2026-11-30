@@ -72,11 +72,12 @@ pub fn render_dotfiles(report: &DotfilesReport) -> String {
         })
         .collect();
 
-    // A file in the way can't be adopted: the repo already has one.
+    // Only untracked files. A file in the way can't be adopted: the repo
+    // already has one. A folder is listed whole, so look inside it first.
     let adoptable: Vec<String> = report
         .not_tracked
         .iter()
-        .filter(|untracked| untracked.kind != UntrackedKind::InTheWay)
+        .filter(|untracked| untracked.kind == UntrackedKind::File)
         .map(|untracked| home_word(&untracked.path))
         .collect();
     let hints = if adoptable.is_empty() {
@@ -234,6 +235,16 @@ mod tests {
             plain(&render_software(&report)),
             "not applied\n  brew \"jq\"\n  cask \"zed\"\n"
         );
+    }
+
+    #[test]
+    fn adopt_hint_leaves_out_folders() {
+        let mut report = dotfiles();
+        report
+            .not_tracked
+            .retain(|untracked| untracked.kind == UntrackedKind::Dir);
+        report.not_applied.clear();
+        assert_eq!(plain(&render_dotfiles(&report)), "not tracked\n  ~/.aws/\n");
     }
 
     #[test]

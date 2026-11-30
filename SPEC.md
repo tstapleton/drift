@@ -204,7 +204,7 @@ Then drift walks `~` for what the repo doesn't have:
 - It runs no git commands.
 - Exit code: 0 when everything named was adopted (or already was), 1 when something was skipped or the answer was no, 2 on error. `--json` is an error.
 
-`drift dotfiles` ends its "not tracked" list with the adopt command for everything in it except files in the way of a link, which the repo already has. Paths that need it are quoted after the `~/`.
+`drift dotfiles` ends its "not tracked" list with the adopt command for the untracked files in it, and leaves the line out when there are none. It leaves out folders, which are listed whole and are often app state or secrets (`~/.aws/`), so look inside one and adopt or ignore what's there. It also leaves out files in the way of a link, which the repo already has. Paths that need it are quoted after the `~/`.
 
 ## Software
 

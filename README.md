@@ -100,8 +100,9 @@ Both print two lists, or `clean`:
 ```
 not tracked
   ~/.aws/
+  ~/.npmrc
   ~/.gitconfig  file in the way of the repo's link
-  to add: drift dotfiles adopt ~/.aws
+  to add: drift dotfiles adopt ~/.npmrc
 not applied
   ~/.vimrc      missing link
 ```

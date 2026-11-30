@@ -6,7 +6,7 @@ not tracked
   ~/.aws/
   ~/.config/zed/keymap.json
   ~/.gitconfig  file in the way of the repo's link
-  to add: drift dotfiles adopt ~/.aws ~/.config/zed/keymap.json
+  to add: drift dotfiles adopt ~/.config/zed/keymap.json
 not applied
   ~/.vimrc      missing link
   ~/.zshrc      links to ~/old/.zshrc
