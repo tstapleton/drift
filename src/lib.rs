@@ -9,6 +9,7 @@ pub mod config;
 pub mod discovery;
 pub mod dotfiles;
 pub mod filter;
+pub mod fs;
 pub mod git;
 pub mod json;
 pub mod lines;

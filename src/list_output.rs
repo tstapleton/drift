@@ -11,6 +11,7 @@ use std::path::Path;
 use anstyle::Style;
 
 use crate::dotfiles::{DotfilesReport, LinkState, UntrackedKind};
+use crate::fs::tilde;
 use crate::output::{BOLD, CYAN, DIM, GREEN, YELLOW, pad, width};
 use crate::software::SoftwareReport;
 
@@ -186,14 +187,6 @@ fn render(not_tracked: Vec<Item>, not_applied: Vec<Item>, hints: &[String]) -> S
         }
     }
     out
-}
-
-/// `path` with `home` written as `~`.
-pub(crate) fn tilde(path: &Path, home: &Path) -> String {
-    match path.strip_prefix(home) {
-        Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => path.display().to_string(),
-    }
 }
 
 #[cfg(test)]

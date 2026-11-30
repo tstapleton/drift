@@ -5,11 +5,11 @@
 //! `~`. Dotfiles under `~` that the repo doesn't have, and that drift's
 //! `home.ignore` doesn't list, exist only on this machine.
 
-use std::io;
 use std::path::{Path, PathBuf};
 
 use globset::GlobSet;
 
+use crate::fs::{Kind, ReadError, kind_of, link_target, list, points_into, points_to};
 use crate::lines::{IgnoreFileError, read_globs};
 
 /// What the `dotfiles` check found.
@@ -72,12 +72,8 @@ pub enum LinkState {
 /// The `dotfiles` check couldn't finish.
 #[derive(Debug, thiserror::Error)]
 pub enum DotfilesError {
-    #[error("could not read {}", path.display())]
-    Io {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
+    #[error(transparent)]
+    Read(#[from] ReadError),
 
     #[error("dotfiles repo {} has no home/ folder", repo.display())]
     NoHomeFolder { repo: PathBuf },
@@ -228,87 +224,6 @@ fn repo_files(repo_home: &Path, dir: &Path) -> Result<Vec<PathBuf>, DotfilesErro
         }
     }
     Ok(files)
-}
-
-/// What's at a path, without following a symlink at the end of it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Missing,
-    File,
-    Dir,
-    Symlink,
-}
-
-pub(crate) fn kind_of(path: &Path) -> Result<Kind, DotfilesError> {
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_symlink() => Ok(Kind::Symlink),
-        Ok(meta) if meta.is_dir() => Ok(Kind::Dir),
-        // Anything else that exists (sockets, fifos) counts as a file.
-        Ok(_) => Ok(Kind::File),
-        Err(err)
-            if matches!(
-                err.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) =>
-        {
-            Ok(Kind::Missing)
-        }
-        Err(source) => Err(DotfilesError::Io {
-            path: path.to_path_buf(),
-            source,
-        }),
-    }
-}
-
-/// Names in a folder, sorted.
-pub(crate) fn list(dir: &Path) -> Result<Vec<std::ffi::OsString>, DotfilesError> {
-    let io_error = |source| DotfilesError::Io {
-        path: dir.to_path_buf(),
-        source,
-    };
-    let mut names = std::fs::read_dir(dir)
-        .map_err(io_error)?
-        .map(|entry| entry.map(|e| e.file_name()))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(io_error)?;
-    names.sort();
-    Ok(names)
-}
-
-/// Where a symlink points, made absolute against the link's folder.
-pub(crate) fn link_target(link: &Path) -> Result<PathBuf, DotfilesError> {
-    let target = std::fs::read_link(link).map_err(|source| DotfilesError::Io {
-        path: link.to_path_buf(),
-        source,
-    })?;
-    Ok(match link.parent() {
-        Some(parent) if target.is_relative() => parent.join(target),
-        _ => target,
-    })
-}
-
-/// True when the symlink at `link` leads to `expected`, compared as written
-/// or after resolving both (for `..` and symlinked folders such as
-/// `/tmp`).
-fn points_to(link: &Path, expected: &Path) -> Result<bool, DotfilesError> {
-    if link_target(link)? == expected {
-        return Ok(true);
-    }
-    Ok(match (link.canonicalize(), expected.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
-    })
-}
-
-/// True when the symlink at `link` leads somewhere inside `dir`.
-pub(crate) fn points_into(link: &Path, dir: &Path) -> Result<bool, DotfilesError> {
-    if link_target(link)?.starts_with(dir) {
-        return Ok(true);
-    }
-    Ok(match (link.canonicalize(), dir.canonicalize()) {
-        (Ok(a), Ok(b)) => a.starts_with(b),
-        _ => false,
-    })
 }
 
 #[cfg(test)]

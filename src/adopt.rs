@@ -12,9 +12,9 @@ use std::os::unix::fs::symlink;
 
 use globset::GlobSet;
 
-use crate::dotfiles::{DotfilesError, Kind, kind_of, link_target, list, points_into};
+use crate::dotfiles::DotfilesError;
+use crate::fs::{Kind, ReadError, canonical, kind_of, link_target, list, points_into, tilde};
 use crate::lines::{IgnoreFileError, read_globs};
-use crate::list_output::tilde;
 
 /// What adopting the given paths would do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,7 +45,10 @@ pub enum Skip {
 #[derive(Debug, thiserror::Error)]
 pub enum AdoptError {
     #[error(transparent)]
-    Read(#[from] DotfilesError),
+    Dotfiles(#[from] DotfilesError),
+
+    #[error(transparent)]
+    Read(#[from] ReadError),
 
     #[error(transparent)]
     Ignore(#[from] IgnoreFileError),
@@ -219,16 +222,6 @@ impl Planner<'_> {
         }
         Ok(())
     }
-}
-
-fn canonical(path: &Path) -> Result<PathBuf, AdoptError> {
-    path.canonicalize().map_err(|source| {
-        DotfilesError::Io {
-            path: path.to_path_buf(),
-            source,
-        }
-        .into()
-    })
 }
 
 /// Moves each planned file into `<repo>/home/`, creating folders as
