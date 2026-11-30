@@ -194,63 +194,11 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::dotfiles::{Link, Untracked};
-    use crate::software::{App, NotApplied, NotTracked};
+    use crate::software::{NotApplied, NotTracked};
+    use crate::test_support::{dotfiles, software};
 
     fn plain(text: &str) -> String {
         anstream::adapter::strip_str(text).to_string()
-    }
-
-    fn dotfiles() -> DotfilesReport {
-        let untracked = |path: &str, kind| Untracked {
-            path: path.into(),
-            kind,
-        };
-        DotfilesReport {
-            repo: "/Users/t/code/tstapleton/dotfiles".into(),
-            home: "/Users/t".into(),
-            not_tracked: vec![
-                untracked(".aws", UntrackedKind::Dir),
-                untracked(".config/zed/keymap.json", UntrackedKind::File),
-                untracked(".gitconfig", UntrackedKind::InTheWay),
-            ],
-            not_applied: vec![
-                Link {
-                    path: ".vimrc".into(),
-                    state: LinkState::Missing,
-                },
-                Link {
-                    path: ".zshrc".into(),
-                    state: LinkState::Elsewhere {
-                        target: "/Users/t/old/.zshrc".into(),
-                    },
-                },
-            ],
-        }
-    }
-
-    fn software() -> SoftwareReport {
-        SoftwareReport {
-            brewfile: "/Users/t/code/tstapleton/dotfiles/Brewfile".into(),
-            not_tracked: NotTracked {
-                formulae: vec!["llm".into(), "oven-sh/bun/bun".into()],
-                casks: vec!["slack".into()],
-                apps: vec![
-                    App {
-                        path: "/Applications/Loose.app".into(),
-                        app_store: false,
-                    },
-                    App {
-                        path: "/Applications/Things3.app".into(),
-                        app_store: true,
-                    },
-                ],
-            },
-            not_applied: NotApplied {
-                formulae: vec!["jq".into()],
-                casks: vec!["zed".into()],
-            },
-        }
     }
 
     #[test]

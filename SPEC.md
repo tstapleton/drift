@@ -349,7 +349,7 @@ Rules that apply to every subcommand, so later ones fit without changes:
 
 Bare `drift` runs every check at the same time and prints them in a fixed order. Its exit code is the highest of the checks' exit codes. With `--json`, it prints one envelope per check in an array. A check that fails prints its error to stderr; the others still print, and the exit code is 2.
 
-JSON data for `dotfiles`: `repo`, `local_only`, `not_tracked` (`path`, `kind`: `file`, `dir`, or `in_the_way`), and `not_applied` (`path`, `state`: `missing` or `wrong_link`, `target`). Paths are absolute. For `software`: `brewfile`, `local_only`, `not_tracked` (`formulae`, `casks`, `apps` with `name`, `path`, `app_store`), and `not_applied` (`formulae`, `casks`).
+JSON data for `dotfiles`: `repo`, `home`, `local_only`, `not_tracked` (`path`, `kind`: `file`, `dir`, or `in_the_way`), and `not_applied` (`path`, `state`: `missing` or `wrong_link`, `target`). Paths are absolute. For `software`: `brewfile`, `local_only`, `not_tracked` (`formulae`, `casks`, `apps` with `name`, `path`, `app_store`), and `not_applied` (`formulae`, `casks`).
 
 ## Config
 

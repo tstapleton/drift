@@ -150,6 +150,8 @@ fn state_name(state: State) -> &'static str {
 #[derive(Debug, Serialize)]
 pub struct Dotfiles<'a> {
     pub repo: &'a Path,
+    /// The home folder compared with `<repo>/home/`.
+    pub home: &'a Path,
     /// Something under `~` exists only on this machine.
     pub local_only: bool,
     pub not_tracked: Vec<Untracked>,
@@ -212,6 +214,7 @@ pub fn dotfiles(report: &DotfilesReport) -> Envelope<Dotfiles<'_>> {
         command: "dotfiles",
         data: Dotfiles {
             repo: &report.repo,
+            home: &report.home,
             local_only: report.has_local_only_work(),
             not_tracked: report
                 .not_tracked
@@ -278,7 +281,9 @@ pub fn software(report: &SoftwareReport) -> Envelope<Software<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{edge_cases, spec_example};
+    use crate::test_support::{
+        dotfiles as dotfiles_report, edge_cases, software as software_report, spec_example,
+    };
 
     #[test]
     fn spec_example_as_json() {
@@ -289,6 +294,18 @@ mod tests {
     #[test]
     fn edge_cases_as_json() {
         let text = serde_json::to_string_pretty(&repos(&edge_cases())).unwrap();
+        insta::assert_snapshot!(text);
+    }
+
+    #[test]
+    fn dotfiles_as_json() {
+        let text = serde_json::to_string_pretty(&dotfiles(&dotfiles_report())).unwrap();
+        insta::assert_snapshot!(text);
+    }
+
+    #[test]
+    fn software_as_json() {
+        let text = serde_json::to_string_pretty(&software(&software_report())).unwrap();
         insta::assert_snapshot!(text);
     }
 }

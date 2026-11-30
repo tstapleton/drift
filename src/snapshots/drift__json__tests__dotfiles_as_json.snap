@@ -1,0 +1,39 @@
+---
+source: src/json.rs
+expression: text
+---
+{
+  "version": 1,
+  "command": "dotfiles",
+  "data": {
+    "repo": "/Users/t/code/tstapleton/dotfiles",
+    "home": "/Users/t",
+    "local_only": true,
+    "not_tracked": [
+      {
+        "path": "/Users/t/.aws",
+        "kind": "dir"
+      },
+      {
+        "path": "/Users/t/.config/zed/keymap.json",
+        "kind": "file"
+      },
+      {
+        "path": "/Users/t/.gitconfig",
+        "kind": "in_the_way"
+      }
+    ],
+    "not_applied": [
+      {
+        "path": "/Users/t/.vimrc",
+        "state": "missing",
+        "target": null
+      },
+      {
+        "path": "/Users/t/.zshrc",
+        "state": "wrong_link",
+        "target": "/Users/t/old/.zshrc"
+      }
+    ]
+  }
+}

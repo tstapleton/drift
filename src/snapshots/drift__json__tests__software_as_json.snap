@@ -1,0 +1,41 @@
+---
+source: src/json.rs
+expression: text
+---
+{
+  "version": 1,
+  "command": "software",
+  "data": {
+    "brewfile": "/Users/t/code/tstapleton/dotfiles/Brewfile",
+    "local_only": true,
+    "not_tracked": {
+      "formulae": [
+        "llm",
+        "oven-sh/bun/bun"
+      ],
+      "casks": [
+        "slack"
+      ],
+      "apps": [
+        {
+          "name": "Loose.app",
+          "path": "/Applications/Loose.app",
+          "app_store": false
+        },
+        {
+          "name": "Things3.app",
+          "path": "/Applications/Things3.app",
+          "app_store": true
+        }
+      ]
+    },
+    "not_applied": {
+      "formulae": [
+        "jq"
+      ],
+      "casks": [
+        "zed"
+      ]
+    }
+  }
+}

@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 
 use crate::discovery::RepoKind;
+use crate::dotfiles::{DotfilesReport, Link, LinkState, Untracked, UntrackedKind};
 use crate::git::{Commit, DefaultBranch};
+use crate::software::{App, NotApplied, NotTracked, SoftwareReport};
 use crate::status::{RepoReport, State, WorktreeReport, WorktreeStatus};
 
 pub(crate) const MINUTE: i64 = 60;
@@ -152,4 +154,58 @@ pub(crate) fn edge_cases() -> Vec<RepoReport> {
         no_default,
         auth,
     ]
+}
+
+/// A `dotfiles` report with one of each kind of item.
+pub(crate) fn dotfiles() -> DotfilesReport {
+    let untracked = |path: &str, kind| Untracked {
+        path: path.into(),
+        kind,
+    };
+    DotfilesReport {
+        repo: "/Users/t/code/tstapleton/dotfiles".into(),
+        home: "/Users/t".into(),
+        not_tracked: vec![
+            untracked(".aws", UntrackedKind::Dir),
+            untracked(".config/zed/keymap.json", UntrackedKind::File),
+            untracked(".gitconfig", UntrackedKind::InTheWay),
+        ],
+        not_applied: vec![
+            Link {
+                path: ".vimrc".into(),
+                state: LinkState::Missing,
+            },
+            Link {
+                path: ".zshrc".into(),
+                state: LinkState::Elsewhere {
+                    target: "/Users/t/old/.zshrc".into(),
+                },
+            },
+        ],
+    }
+}
+
+/// A `software` report with formulae, casks and apps in both lists.
+pub(crate) fn software() -> SoftwareReport {
+    SoftwareReport {
+        brewfile: "/Users/t/code/tstapleton/dotfiles/Brewfile".into(),
+        not_tracked: NotTracked {
+            formulae: vec!["llm".into(), "oven-sh/bun/bun".into()],
+            casks: vec!["slack".into()],
+            apps: vec![
+                App {
+                    path: "/Applications/Loose.app".into(),
+                    app_store: false,
+                },
+                App {
+                    path: "/Applications/Things3.app".into(),
+                    app_store: true,
+                },
+            ],
+        },
+        not_applied: NotApplied {
+            formulae: vec!["jq".into()],
+            casks: vec!["zed".into()],
+        },
+    }
 }
