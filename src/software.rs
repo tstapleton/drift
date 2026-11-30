@@ -181,8 +181,17 @@ pub fn check(
     let ignored = read_globs(apps_ignore)?;
 
     let brew = brew_state(runner, brewfile)?;
+    let untracked_casks = missing_from(&brew.installed_casks, &brew.brewfile_casks);
+    // Apps from untracked casks count as covered too: they're already
+    // listed as the cask.
+    let all_casks: Vec<String> = brew
+        .brewfile_casks
+        .iter()
+        .chain(&untracked_casks)
+        .cloned()
+        .collect();
     let covered = Covered {
-        cask_apps: cask_apps(runner, &brew.brewfile_casks)?,
+        cask_apps: cask_apps(runner, &all_casks)?,
         mas: brewfile_mas(&brewfile_text),
         ignored,
     };
@@ -192,7 +201,7 @@ pub fn check(
         brewfile: brewfile.to_path_buf(),
         not_tracked: NotTracked {
             formulae: missing_from(&brew.leaves, &brew.brewfile_formulae),
-            casks: missing_from(&brew.installed_casks, &brew.brewfile_casks),
+            casks: untracked_casks,
             apps,
         },
         not_applied: NotApplied {
@@ -276,7 +285,7 @@ fn output_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The `.app` names that the Brewfile's casks install.
+/// The `.app` names that `casks` install.
 fn cask_apps(runner: &impl Runner, casks: &[String]) -> Result<HashSet<String>, SoftwareError> {
     if casks.is_empty() {
         return Ok(HashSet::new());
@@ -651,7 +660,7 @@ mod tests {
     }
 
     /// brew answers for a Brewfile with `bat`, `jq`, and casks `ghostty`
-    /// and `docker/tap/sbx`.
+    /// and `docker/tap/sbx`, with `sbx` and `slack` installed.
     fn brew(setup: &Setup) -> FakeRunner {
         let file = setup.brewfile();
         FakeRunner::new()
@@ -667,8 +676,8 @@ mod tests {
             .ok("brew list --cask", "sbx\nslack\n")
             .ok("brew leaves --installed-on-request", "bat\nllm\n")
             .ok(
-                "brew info --cask --json=v2 ghostty docker/tap/sbx",
-                r#"{"casks": [{"artifacts": [{"app": ["Ghostty.app"]}]}, {"artifacts": []}]}"#,
+                "brew info --cask --json=v2 ghostty docker/tap/sbx slack",
+                r#"{"casks": [{"artifacts": [{"app": ["Ghostty.app"]}]}, {"artifacts": []}, {"artifacts": [{"app": ["Slack.app"]}]}]}"#,
             )
     }
 
@@ -707,6 +716,9 @@ mod tests {
         let keynote = setup.app("Keynote.app", true);
         let other_store = setup.app("Other Store.app", true);
         setup.app("Ghostty.app", false);
+        // From the slack cask, which isn't in the Brewfile: listed once, as
+        // the cask.
+        setup.app("Slack.app", false);
         setup.app("Festivitas.app", false);
         setup.app("Google Chrome Canary.app", false);
         let loose = setup.app("Loose.app", false);

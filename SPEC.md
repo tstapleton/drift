@@ -213,7 +213,7 @@ From brew, run at the same time with `HOMEBREW_NO_AUTO_UPDATE=1`:
 - `brew bundle list --formula --file <Brewfile>` and `--cask`: what the Brewfile lists.
 - `brew list --formula --full-name` and `brew list --cask`: what's installed.
 - `brew leaves --installed-on-request`: formulae installed on purpose, not as dependencies.
-- `brew info --cask --json=v2 <Brewfile casks>`: the `.app` bundles those casks install.
+- `brew info --cask --json=v2 <casks>`: the `.app` bundles that Brewfile casks and installed casks install.
 
 Formulae and casks compare by short name, so `oven-sh/bun/bun` and `bun` match.
 
@@ -224,7 +224,7 @@ Formulae and casks compare by short name, so `oven-sh/bun/bun` and `bun` match.
 
 Apps are the `.app` bundles directly in each `app_dirs` folder (`/Applications` and `~/Applications` by default). An app is covered, in this order, when:
 
-1. a Brewfile cask installs it (by `.app` name)
+1. a Brewfile cask installs it (by `.app` name), or an installed cask that's already listed as not tracked does
 2. a glob in `apps.ignore` matches its `.app` name, such as an app installed by hand. A comment after the glob can say where to get it:
    ```
    Festivitas.app    # https://festivitas.app/
