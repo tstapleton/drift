@@ -283,6 +283,7 @@ tstapleton
 - States are listed in priority order, so the first one names the color.
 - `*` marks the default branch.
 - Clean worktrees are shown.
+- With no repos, it prints `no repos`.
 - Untracked files and unpushed commits are listed under the worktree, capped (for example 5, then "+12 more").
 
 `drift dotfiles` and `drift software` print a "not tracked" list and a "not applied" list, each left out when empty, or `clean` when both are:

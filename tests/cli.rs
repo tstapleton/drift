@@ -312,7 +312,7 @@ fn a_failed_check_still_prints_the_others_and_exits_2() {
     let stderr = String::from_utf8(output.stderr).unwrap();
 
     assert_eq!(output.status.code(), Some(2));
-    assert_eq!(stdout, "[repos]\n\n[dotfiles]\nclean\n");
+    assert_eq!(stdout, "[repos]\nno repos\n\n[dotfiles]\nclean\n");
     assert!(
         stderr.starts_with("drift: could not read ") && stderr.contains("Brewfile"),
         "{stderr}"
@@ -320,9 +320,9 @@ fn a_failed_check_still_prints_the_others_and_exits_2() {
 }
 
 #[test]
-fn nothing_under_code_prints_nothing() {
+fn nothing_under_code_prints_no_repos() {
     let fx = Fixture::new();
-    assert_eq!(stdout_of(drift_in(&fx).arg("repos")), "");
+    assert_eq!(stdout_of(drift_in(&fx).arg("repos")), "no repos\n");
 }
 
 #[test]

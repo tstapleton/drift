@@ -63,9 +63,13 @@ enum Row {
 }
 
 /// The tree view: repos grouped by owner, one line per worktree, with
-/// untracked files and unpushed commits listed under it.
+/// untracked files and unpushed commits listed under it. "no repos" when
+/// there are none.
 #[must_use]
 pub fn render(reports: &[RepoReport], options: &RenderOptions) -> String {
+    if reports.is_empty() {
+        return format!("{DIM}no repos{DIM:#}\n");
+    }
     let rows = rows(reports, options);
 
     let label_width = rows
@@ -346,6 +350,11 @@ mod tests {
     }
 
     #[test]
+    fn no_repos_says_so() {
+        assert_eq!(plain(&render(&[], &options())), "no repos\n");
+    }
+
+    #[test]
     fn owners_are_grouped_across_roots() {
         let reports = vec![
             repo("b", "one", vec![]),
@@ -366,11 +375,6 @@ mod tests {
                 assert_eq!(line, line.trim_end(), "trailing whitespace");
             }
         }
-    }
-
-    #[test]
-    fn nothing_to_show_is_empty() {
-        assert_eq!(render(&[], &options()), "");
     }
 
     #[test]
