@@ -354,12 +354,13 @@ JSON data for `dotfiles`: `repo`, `home`, `local_only`, `not_tracked` (`path`, `
 ## Config
 
 ```toml
+concurrency = 8
+
 [repos]
 roots = ["~/code"]
 
 # optional
 exclude = ["someowner/archived-repo"]
-fetch_concurrency = 8
 max_listed = 5
 
 [dotfiles]
@@ -377,7 +378,7 @@ Unknown keys are an error (`#[serde(deny_unknown_fields)]`), so typos don't pass
 - A relative `XDG_CONFIG_HOME` is ignored, as the XDG spec says.
 - `roots` entries must be absolute or start with `~/`; a leading `~` is the only expansion. `roots` can't be empty.
 - `exclude` takes the same forms as filters (owner, repo name, `owner/repo`). Excluded repos are skipped before filters and fetching, so a filter can't select them.
-- `fetch_concurrency` must be at least 1. It bounds the whole scan (discovery, fetch, and status), not only fetching. The `software` check uses it for its per-app lookups too.
+- `concurrency` must be at least 1. It's how many repos the `repos` check works on at once (discovery, fetch, and status), and how many apps the `software` check looks up at once. As a top-level key it goes before the first table.
 - `repo`, `brewfile`, and `app_dirs` entries follow the same path rules as `roots`.
 - The ignore files, `home.ignore` and `apps.ignore`, are read from the folder that holds the config file (also with `--config`), whether or not the config file exists.
 

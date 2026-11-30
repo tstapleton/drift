@@ -8,7 +8,8 @@ use crate::git::{Git, GitError};
 use crate::pool::parallel_map;
 use crate::status::{RepoReport, repo_status};
 
-/// How many repos to work on at once when the config doesn't say.
+/// How many repos, or apps, to work on at once when the config doesn't
+/// say.
 pub const DEFAULT_CONCURRENCY: usize = 8;
 
 /// The `repos` check failed.

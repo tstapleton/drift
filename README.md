@@ -180,10 +180,11 @@ If drift can't read a folder under `~`, it stops with an error rather than skip 
 Optional. drift reads `$XDG_CONFIG_HOME/drift/config.toml`, falling back to `~/.config/drift/config.toml`. Without a file it uses the defaults below.
 
 ```toml
+concurrency = 8             # repos, or apps, worked on at once
+
 [repos]
 roots = ["~/code"]          # directories laid out as <root>/<owner>/<repo>
 exclude = []                # owner, repo name, or owner/repo
-fetch_concurrency = 8       # repos worked on at once
 max_listed = 5              # untracked files or commits shown before "+N more"
 
 [dotfiles]

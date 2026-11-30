@@ -389,7 +389,7 @@ fn repos(settings: &Settings, filters: &[Pattern]) -> Result<Vec<RepoReport>, Ap
         &repos.roots,
         filters,
         &repos.exclude,
-        repos.workers,
+        settings.concurrency,
     )?)
 }
 
@@ -412,7 +412,7 @@ fn check_software(settings: &Settings) -> Result<SoftwareReport, AppError> {
         brewfile,
         apps_ignore,
         app_dirs,
-        settings.repos.workers,
+        settings.concurrency,
     )?)
 }
 

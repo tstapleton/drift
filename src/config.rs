@@ -28,9 +28,12 @@ pub const APPS_IGNORE: &str = "apps.ignore";
 
 /// The config file as written. Unknown keys are errors, so typos don't pass
 /// silently.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// How many repos, or apps, drift works on at once.
+    #[serde(default = "default_concurrency")]
+    pub concurrency: usize,
     #[serde(default)]
     pub repos: ReposConfig,
     #[serde(default)]
@@ -39,13 +42,27 @@ pub struct Config {
     pub software: SoftwareConfig,
 }
 
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            concurrency: DEFAULT_CONCURRENCY,
+            repos: ReposConfig::default(),
+            dotfiles: DotfilesConfig::default(),
+            software: SoftwareConfig::default(),
+        }
+    }
+}
+
+fn default_concurrency() -> usize {
+    DEFAULT_CONCURRENCY
+}
+
 /// The `[repos]` table. Every key is optional.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ReposConfig {
     pub roots: Vec<String>,
     pub exclude: Vec<String>,
-    pub fetch_concurrency: usize,
     pub max_listed: usize,
 }
 
@@ -54,7 +71,6 @@ impl Default for ReposConfig {
         Self {
             roots: vec!["~/code".to_owned()],
             exclude: Vec::new(),
-            fetch_concurrency: DEFAULT_CONCURRENCY,
             max_listed: DEFAULT_MAX_LISTED,
         }
     }
@@ -95,6 +111,8 @@ impl Default for SoftwareConfig {
 /// Every check's settings, ready to use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
+    /// How many repos, or apps, to work on at once. At least 1.
+    pub concurrency: usize,
     pub repos: ReposSettings,
     pub dotfiles: DotfilesSettings,
     pub software: SoftwareSettings,
@@ -126,8 +144,6 @@ pub struct ReposSettings {
     /// Absolute paths, `~` expanded.
     pub roots: Vec<PathBuf>,
     pub exclude: Vec<Pattern>,
-    /// At least 1.
-    pub workers: usize,
     pub max_listed: usize,
 }
 
@@ -221,7 +237,11 @@ fn parse(text: &str) -> Result<Config, toml::de::Error> {
 /// Checks the values and expands `~` in paths. `config_dir` holds the
 /// ignore files.
 fn settings(config: &Config, home: &Path, config_dir: &Path) -> Result<Settings, String> {
+    if config.concurrency == 0 {
+        return Err("concurrency must be at least 1".into());
+    }
     Ok(Settings {
+        concurrency: config.concurrency,
         repos: repos_settings(&config.repos, home)?,
         dotfiles: DotfilesSettings {
             repo: absolute("dotfiles.repo", &config.dotfiles.repo, home)?,
@@ -253,9 +273,6 @@ fn absolute(key: &str, path: &str, home: &Path) -> Result<PathBuf, String> {
 }
 
 fn repos_settings(repos: &ReposConfig, home: &Path) -> Result<ReposSettings, String> {
-    if repos.fetch_concurrency == 0 {
-        return Err("repos.fetch_concurrency must be at least 1".into());
-    }
     if repos.roots.is_empty() {
         return Err("repos.roots is empty".into());
     }
@@ -272,7 +289,6 @@ fn repos_settings(repos: &ReposConfig, home: &Path) -> Result<ReposSettings, Str
     Ok(ReposSettings {
         roots,
         exclude,
-        workers: repos.fetch_concurrency,
         max_listed: repos.max_listed,
     })
 }
@@ -358,10 +374,10 @@ mod tests {
         assert_eq!(
             settings(&config, home(), config_dir()),
             Ok(Settings {
+                concurrency: 8,
                 repos: ReposSettings {
                     roots: vec!["/Users/t/code".into()],
                     exclude: vec![],
-                    workers: 8,
                     max_listed: 5,
                 },
                 dotfiles: DotfilesSettings {
@@ -380,12 +396,13 @@ mod tests {
     #[test]
     fn the_spec_example_parses() {
         let text = r#"
+concurrency = 8
+
 [repos]
 roots = ["~/code"]
 
 # optional
 exclude = ["someowner/archived-repo"]
-fetch_concurrency = 8
 max_listed = 5
 
 [dotfiles]
@@ -410,7 +427,6 @@ app_dirs = ["/Applications", "~/Applications"]
             parse("[repos]\nmax_listed = 2\nroots = [\"/srv/code\", \"~/work\"]\n").unwrap();
         let settings = settings(&config, home(), config_dir()).unwrap().repos;
         assert_eq!(settings.max_listed, 2);
-        assert_eq!(settings.workers, 8);
         assert_eq!(
             settings.roots,
             [PathBuf::from("/srv/code"), PathBuf::from("/Users/t/work")]
@@ -424,7 +440,8 @@ app_dirs = ["/Applications", "~/Applications"]
             "[repo]\nroots = [\"~/code\"]\n",
             "colour = true\n",
             "[repos]\nroots = \"~/code\"\n",
-            "[repos]\nfetch_concurrency = -1\n",
+            "concurrency = -1\n",
+            "[repos]\nfetch_concurrency = 8\n",
             "[dotfiles]\nhome = \"~\"\n",
             "[software]\napp_dirs = \"/Applications\"\n",
             "[software]\nrepo = \"~/dots\"\n",
@@ -434,17 +451,19 @@ app_dirs = ["/Applications", "~/Applications"]
     }
 
     #[test]
+    fn concurrency_must_be_at_least_1() {
+        let config = parse("concurrency = 0\n").unwrap();
+        assert_eq!(
+            settings(&config, home(), config_dir()).unwrap_err(),
+            "concurrency must be at least 1"
+        );
+    }
+
+    #[test]
     fn unusable_values_are_errors() {
         let bad = |repos: ReposConfig| repos_settings(&repos, home()).unwrap_err();
         let defaults = ReposConfig::default;
 
-        assert_eq!(
-            bad(ReposConfig {
-                fetch_concurrency: 0,
-                ..defaults()
-            }),
-            "repos.fetch_concurrency must be at least 1"
-        );
         assert_eq!(
             bad(ReposConfig {
                 roots: vec![],
