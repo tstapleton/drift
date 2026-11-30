@@ -112,7 +112,7 @@ fn machine(fx: &Fixture, extra_leaves: &[&str]) -> PathBuf {
 case "$*" in
   "bundle list --formula --file "*) echo bat ;;
   "bundle list --cask --file "*) echo zed ;;
-  "list --formula --full-name") printf '%s\n' bat libgit2 {leaves} ;;
+  "list --formula") printf '%s\n' bat libgit2 {leaves} ;;
   "list --cask") echo zed ;;
   "leaves --installed-on-request") printf '%s\n' {leaves} ;;
   "info --cask --json=v2 zed") echo '{{"casks": [{{"artifacts": [{{"app": ["Zed.app"]}}]}}]}}' ;;

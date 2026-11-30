@@ -211,7 +211,7 @@ Then drift walks `~` for what the repo doesn't have:
 From brew, run at the same time with `HOMEBREW_NO_AUTO_UPDATE=1`:
 
 - `brew bundle list --formula --file <Brewfile>` and `--cask`: what the Brewfile lists.
-- `brew list --formula --full-name` and `brew list --cask`: what's installed.
+- `brew list --formula` and `brew list --cask`: what's installed.
 - `brew leaves --installed-on-request`: formulae installed on purpose, not as dependencies.
 - `brew info --cask --json=v2 <casks>`: the `.app` bundles that Brewfile casks and installed casks install.
 
@@ -231,7 +231,7 @@ Apps are the `.app` bundles directly in each `app_dirs` folder (`/Applications` 
    ```
 3. its bundle ID (`plutil`) starts with `com.apple.`: it came with macOS
 4. it has an App Store receipt and its App Store ID (Spotlight's `kMDItemAppStoreAdamID`, through `mdls`) matches a Brewfile `mas ... id:`
-5. its name matches a Brewfile `mas` name loosely (lowercase letters and digits only, so `Things` matches `Things3.app`), for apps Spotlight has no ID for
+5. its name matches a Brewfile `mas` name loosely (lowercase letters and digits only, so `Things 3` matches `Things3.app`), for apps Spotlight has no ID for
 
 An uncovered app with an App Store receipt is marked "App Store".
 

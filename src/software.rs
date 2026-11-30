@@ -239,11 +239,7 @@ fn brew_state(runner: &impl Runner, brewfile: &Path) -> Result<BrewState, Softwa
             "--file".as_ref(),
             file,
         ],
-        &[
-            "list".as_ref(),
-            "--formula".as_ref(),
-            "--full-name".as_ref(),
-        ],
+        &["list".as_ref(), "--formula".as_ref()],
         &["list".as_ref(), "--cask".as_ref()],
         &["leaves".as_ref(), "--installed-on-request".as_ref()],
     ];
@@ -466,8 +462,8 @@ fn untracked_app(
     {
         return Ok(None);
     }
-    // Fallback when Spotlight has no ID. Names can differ, such as `Things`
-    // and `Things3.app`.
+    // Fallback when Spotlight has no ID. Names can differ, such as
+    // `Things 3` and `Things3.app`.
     if covered.mas.names.contains(&squash(&name)) {
         return Ok(None);
     }
@@ -672,7 +668,7 @@ mod tests {
                 &format!("brew bundle list --cask --file {file}"),
                 "ghostty\ndocker/tap/sbx\n",
             )
-            .ok("brew list --formula --full-name", "bat\nlibgit2\nllm\n")
+            .ok("brew list --formula", "bat\nlibgit2\nllm\n")
             .ok("brew list --cask", "sbx\nslack\n")
             .ok("brew leaves --installed-on-request", "bat\nllm\n")
             .ok(
