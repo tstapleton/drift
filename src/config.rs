@@ -254,20 +254,20 @@ fn absolute(key: &str, path: &str, home: &Path) -> Result<PathBuf, String> {
 
 fn repos_settings(repos: &ReposConfig, home: &Path) -> Result<ReposSettings, String> {
     if repos.fetch_concurrency == 0 {
-        return Err("fetch_concurrency must be at least 1".into());
+        return Err("repos.fetch_concurrency must be at least 1".into());
     }
     if repos.roots.is_empty() {
-        return Err("roots is empty".into());
+        return Err("repos.roots is empty".into());
     }
     let roots = repos
         .roots
         .iter()
-        .map(|root| absolute("root", root, home))
+        .map(|root| absolute("repos.roots entry", root, home))
         .collect::<Result<Vec<_>, _>>()?;
     let exclude = repos
         .exclude
         .iter()
-        .map(|text| Pattern::parse(text).map_err(|err| err.to_string()))
+        .map(|text| Pattern::parse(text).map_err(|err| format!("repos.exclude entry: {err}")))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(ReposSettings {
         roots,
@@ -443,28 +443,28 @@ app_dirs = ["/Applications", "~/Applications"]
                 fetch_concurrency: 0,
                 ..defaults()
             }),
-            "fetch_concurrency must be at least 1"
+            "repos.fetch_concurrency must be at least 1"
         );
         assert_eq!(
             bad(ReposConfig {
                 roots: vec![],
                 ..defaults()
             }),
-            "roots is empty"
+            "repos.roots is empty"
         );
         assert_eq!(
             bad(ReposConfig {
                 roots: vec!["code".into()],
                 ..defaults()
             }),
-            "root \"code\" must be an absolute path or start with ~/"
+            "repos.roots entry \"code\" must be an absolute path or start with ~/"
         );
         assert_eq!(
             bad(ReposConfig {
                 exclude: vec!["a/b/c".into()],
                 ..defaults()
             }),
-            InvalidPattern("a/b/c".into()).to_string()
+            format!("repos.exclude entry: {}", InvalidPattern("a/b/c".into()))
         );
     }
 
