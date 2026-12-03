@@ -36,6 +36,41 @@ expression: text
       "casks": [
         "zed"
       ]
-    }
+    },
+    "outdated": {
+      "formulae": [
+        {
+          "name": "bat",
+          "installed": "0.26.1",
+          "latest": "0.27.0",
+          "bump": "minor",
+          "url": "https://github.com/sharkdp/bat/releases"
+        },
+        {
+          "name": "git",
+          "installed": "2.56.0",
+          "latest": "2.56.1",
+          "bump": "patch",
+          "url": null
+        }
+      ],
+      "casks": [
+        {
+          "name": "codex",
+          "installed": "0.172.0",
+          "latest": "0.173.0",
+          "bump": "minor",
+          "url": "https://github.com/openai/codex/releases"
+        },
+        {
+          "name": "sbx",
+          "installed": "0.54.1",
+          "latest": "1.0.0",
+          "bump": "major",
+          "url": "https://github.com/docker/sbx-releases/releases"
+        }
+      ]
+    },
+    "update_error": null
   }
 }

@@ -115,6 +115,8 @@ case "$*" in
   "list --formula") printf '%s\n' bat libgit2 {leaves} ;;
   "list --cask") echo zed ;;
   "leaves --installed-on-request") printf '%s\n' {leaves} ;;
+  "update") ;;
+  "outdated --json=v2") echo '{{"formulae": [], "casks": []}}' ;;
   "info --cask --json=v2 zed") echo '{{"casks": [{{"artifacts": [{{"app": ["Zed.app"]}}]}}]}}' ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac

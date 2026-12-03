@@ -1,4 +1,4 @@
-//! drift: show what exists on this machine but not on the remote or in the
+//! drift: show how this machine has drifted from its git remotes and the
 //! dotfiles repo.
 
 use std::error::Error;
@@ -36,8 +36,8 @@ Exit codes:
   1  something was skipped, or the answer was no
   2  error";
 
-/// Show what exists on this machine but not on the remote or in the
-/// dotfiles repo.
+/// Show how this machine has drifted from its git remotes and the dotfiles
+/// repo.
 ///
 /// With no subcommand, drift runs every check.
 #[derive(Debug, Parser)]
@@ -82,7 +82,8 @@ enum Command {
     #[command(after_help = EXIT_CODES)]
     Dotfiles(DotfilesArgs),
 
-    /// Compare the Brewfile with installed packages, and list unknown apps.
+    /// Compare the Brewfile with installed packages: untracked, missing, and
+    /// outdated.
     #[command(after_help = EXIT_CODES)]
     Software,
 }

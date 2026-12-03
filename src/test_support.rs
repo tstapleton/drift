@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use crate::discovery::RepoKind;
 use crate::dotfiles::{DotfilesReport, Link, LinkState, Untracked, UntrackedKind};
 use crate::git::{Commit, DefaultBranch};
+use crate::outdated::{Bump, Outdated, Package};
 use crate::software::{App, NotApplied, NotTracked, SoftwareReport};
 use crate::status::{RepoReport, State, WorktreeReport, WorktreeStatus};
 
@@ -207,5 +208,45 @@ pub(crate) fn software() -> SoftwareReport {
             formulae: vec!["jq".into()],
             casks: vec!["zed".into()],
         },
+        outdated: outdated(),
+        update_error: None,
+    }
+}
+
+/// Outdated packages, on GitHub and not, with each kind of bump.
+pub(crate) fn outdated() -> Outdated {
+    Outdated {
+        formulae: vec![
+            Package {
+                name: "bat".into(),
+                installed: "0.26.1".into(),
+                latest: "0.27.0".into(),
+                bump: Some(Bump::Minor),
+                releases_page: Some("https://github.com/sharkdp/bat/releases".into()),
+            },
+            Package {
+                name: "git".into(),
+                installed: "2.56.0".into(),
+                latest: "2.56.1".into(),
+                bump: Some(Bump::Patch),
+                releases_page: None,
+            },
+        ],
+        casks: vec![
+            Package {
+                name: "codex".into(),
+                installed: "0.172.0".into(),
+                latest: "0.173.0".into(),
+                bump: Some(Bump::Minor),
+                releases_page: Some("https://github.com/openai/codex/releases".into()),
+            },
+            Package {
+                name: "sbx".into(),
+                installed: "0.54.1".into(),
+                latest: "1.0.0".into(),
+                bump: Some(Bump::Major),
+                releases_page: Some("https://github.com/docker/sbx-releases/releases".into()),
+            },
+        ],
     }
 }

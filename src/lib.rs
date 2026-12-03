@@ -1,4 +1,4 @@
-//! drift: show what exists on this machine but not on the remote or in the
+//! drift: show how this machine has drifted from its git remotes and the
 //! dotfiles repo.
 //!
 //! The binary in `main.rs` is a thin wrapper; the logic lives here so
@@ -14,6 +14,7 @@ pub mod git;
 pub mod json;
 pub mod lines;
 pub mod list_output;
+pub mod outdated;
 pub mod output;
 pub mod pool;
 pub mod repos;

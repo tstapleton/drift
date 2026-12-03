@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::discovery::RepoKind;
 use crate::dotfiles::{DotfilesReport, LinkState, UntrackedKind};
+use crate::outdated::{Bump, Package};
 use crate::software::SoftwareReport;
 use crate::status::{RepoReport, State, WorktreeReport, WorktreeStatus};
 
@@ -183,6 +184,10 @@ pub struct Software<'a> {
     pub local_only: bool,
     pub not_tracked: SoftwareNotTracked<'a>,
     pub not_applied: SoftwareNotApplied<'a>,
+    pub outdated: SoftwareOutdated<'a>,
+    /// brew's reason when `brew update` failed; `outdated` then uses brew's
+    /// cached index.
+    pub update_error: Option<&'a str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -196,6 +201,24 @@ pub struct SoftwareNotTracked<'a> {
 pub struct SoftwareNotApplied<'a> {
     pub formulae: &'a [String],
     pub casks: &'a [String],
+}
+
+#[derive(Debug, Serialize)]
+pub struct SoftwareOutdated<'a> {
+    pub formulae: Vec<OutdatedPackage<'a>>,
+    pub casks: Vec<OutdatedPackage<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OutdatedPackage<'a> {
+    pub name: &'a str,
+    pub installed: &'a str,
+    pub latest: &'a str,
+    /// `major`, `minor`, or `patch`: which part of the version changed;
+    /// `null` when it isn't a number.
+    pub bump: Option<&'static str>,
+    /// The GitHub releases page; `null` when it isn't on GitHub.
+    pub url: Option<&'a str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -274,7 +297,22 @@ pub fn software(report: &SoftwareReport) -> Envelope<Software<'_>> {
                 formulae: &report.not_applied.formulae,
                 casks: &report.not_applied.casks,
             },
+            outdated: SoftwareOutdated {
+                formulae: report.outdated.formulae.iter().map(outdated).collect(),
+                casks: report.outdated.casks.iter().map(outdated).collect(),
+            },
+            update_error: report.update_error.as_deref(),
         },
+    }
+}
+
+fn outdated(package: &Package) -> OutdatedPackage<'_> {
+    OutdatedPackage {
+        name: &package.name,
+        installed: &package.installed,
+        latest: &package.latest,
+        bump: package.bump.map(Bump::name),
+        url: package.releases_page.as_deref(),
     }
 }
 

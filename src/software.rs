@@ -7,9 +7,11 @@
 //! - Apps: `.app` bundles in the app folders that no Brewfile cask or
 //!   Brewfile `mas` entry covers, and that drift's `apps.ignore` doesn't list
 //!   (not tracked). Apple's own apps are skipped.
+//! - Outdated: Brewfile packages with a newer version (see
+//!   [`crate::outdated`]).
 //!
-//! Every outside command goes through [`Runner`], and every one of them only
-//! reads.
+//! Every outside command goes through [`Runner`]. Every one of them only
+//! reads, apart from `brew update`, which refreshes brew's index.
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
@@ -20,6 +22,7 @@ use std::process::{Command, Stdio};
 use globset::GlobSet;
 
 use crate::lines::{IgnoreFileError, read_globs};
+use crate::outdated::{self, Outdated};
 use crate::pool::parallel_map;
 
 /// What the `software` check found.
@@ -30,6 +33,11 @@ pub struct SoftwareReport {
     pub not_tracked: NotTracked,
     /// In the Brewfile, not installed.
     pub not_applied: NotApplied,
+    /// In the Brewfile, with a newer version.
+    pub outdated: Outdated,
+    /// brew's reason when `brew update` failed; outdated then uses brew's
+    /// cached index.
+    pub update_error: Option<String>,
 }
 
 impl SoftwareReport {
@@ -158,15 +166,16 @@ pub enum SoftwareError {
     Ignore(#[from] IgnoreFileError),
 }
 
-/// Compares `brewfile` with what brew has installed, and lists the apps in
+/// Compares `brewfile` with what brew has installed, lists the apps in
 /// `app_dirs` that the Brewfile doesn't cover and `apps_ignore` (globs
-/// matched against the `.app` name) doesn't list. Reads only; changes
-/// nothing.
+/// matched against the `.app` name) doesn't list, and lists Brewfile
+/// packages with a newer version. Changes nothing but brew's index.
 ///
 /// # Errors
 ///
-/// Fails when the Brewfile is missing, brew can't be run or fails, or a
-/// file or app folder can't be read.
+/// Fails when the Brewfile is missing, brew can't be run, a brew
+/// command other than `brew update` fails, or a file or app folder can't be
+/// read.
 pub fn check(
     runner: &impl Runner,
     brewfile: &Path,
@@ -180,6 +189,8 @@ pub fn check(
     })?;
     let ignored = read_globs(apps_ignore)?;
 
+    // Before anything else asks brew about versions.
+    let update_error = outdated::update(runner)?;
     let brew = brew_state(runner, brewfile)?;
     let untracked_casks = missing_from(&brew.installed_casks, &brew.brewfile_casks);
     // Apps from untracked casks count as covered too: they're already
@@ -196,6 +207,7 @@ pub fn check(
         ignored,
     };
     let apps = untracked_apps(runner, app_dirs, &covered, workers)?;
+    let outdated = outdated::check(runner, &brew.brewfile_formulae, &brew.brewfile_casks)?;
 
     Ok(SoftwareReport {
         brewfile: brewfile.to_path_buf(),
@@ -208,6 +220,8 @@ pub fn check(
             formulae: missing_from(&brew.brewfile_formulae, &brew.installed_formulae),
             casks: missing_from(&brew.brewfile_casks, &brew.installed_casks),
         },
+        outdated,
+        update_error,
     })
 }
 
@@ -261,7 +275,7 @@ fn brew_lines(runner: &impl Runner, args: &[&OsStr]) -> Result<Vec<String>, Soft
 }
 
 /// Runs brew; a non-zero exit is an error.
-fn brew(runner: &impl Runner, args: &[&OsStr]) -> Result<String, SoftwareError> {
+pub(crate) fn brew(runner: &impl Runner, args: &[&OsStr]) -> Result<String, SoftwareError> {
     let output = runner.run("brew", args)?;
     if output.success {
         Ok(output.stdout)
@@ -375,7 +389,7 @@ fn squash(name: &str) -> String {
 }
 
 /// `oven-sh/bun/bun` and `bun` are the same formula.
-fn short_name(name: &str) -> &str {
+pub(crate) fn short_name(name: &str) -> &str {
     name.rsplit('/').next().unwrap_or(name)
 }
 
@@ -523,6 +537,7 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::outdated::Bump;
 
     #[test]
     fn short_names_drop_the_tap() {
@@ -671,6 +686,8 @@ mod tests {
             .ok("brew list --formula", "bat\nlibgit2\nllm\n")
             .ok("brew list --cask", "sbx\nslack\n")
             .ok("brew leaves --installed-on-request", "bat\nllm\n")
+            .ok("brew update", "")
+            .ok("brew outdated --json=v2", r#"{"formulae": [], "casks": []}"#)
             .ok(
                 "brew info --cask --json=v2 ghostty docker/tap/sbx slack",
                 r#"{"casks": [{"artifacts": [{"app": ["Ghostty.app"]}]}, {"artifacts": []}, {"artifacts": [{"app": ["Slack.app"]}]}]}"#,
@@ -763,6 +780,52 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn lists_outdated_brewfile_packages() {
+        let setup = Setup::new("", "");
+        let mut runner = brew(&setup)
+            .ok(
+                "brew outdated --json=v2",
+                r#"{"formulae": [
+                    {"name": "bat", "installed_versions": ["0.26.1"], "current_version": "0.27.0"},
+                    {"name": "libgit2", "installed_versions": ["1.8"], "current_version": "1.9"}
+                ], "casks": [
+                    {"name": "docker/tap/sbx", "installed_versions": ["0.54.1"], "current_version": "1.0.0"}
+                ]}"#,
+            )
+            .ok(
+                "brew info --json=v2 --formula bat",
+                r#"{"formulae": [{"name": "bat", "urls": {"stable": {"url": "https://github.com/sharkdp/bat/archive/refs/tags/v0.27.0.tar.gz"}}}]}"#,
+            )
+            .ok(
+                "brew info --json=v2 --cask docker/tap/sbx",
+                r#"{"casks": [{"token": "sbx", "url": "https://example.com/sbx.dmg"}]}"#,
+            );
+        runner.0.insert(
+            "brew update".into(),
+            Output {
+                success: false,
+                stdout: String::new(),
+                stderr: "Error: offline\n".into(),
+            },
+        );
+
+        let report = setup.check(&runner, &[]).unwrap();
+
+        let formulae = &report.outdated.formulae;
+        assert_eq!(formulae.len(), 1, "libgit2 isn't in the Brewfile");
+        assert_eq!(formulae[0].bump, Some(Bump::Minor));
+        assert_eq!(
+            formulae[0].releases_page.as_deref(),
+            Some("https://github.com/sharkdp/bat/releases")
+        );
+        let casks = &report.outdated.casks;
+        assert_eq!(casks[0].name, "docker/tap/sbx");
+        assert_eq!(casks[0].bump, Some(Bump::Major));
+        assert_eq!(casks[0].releases_page, None);
+        assert_eq!(report.update_error.as_deref(), Some("offline"));
     }
 
     #[test]

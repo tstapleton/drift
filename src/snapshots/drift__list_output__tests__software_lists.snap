@@ -7,9 +7,18 @@ not tracked
   brew "oven-sh/bun/bun"
   cask "slack"
   Loose.app
-  Things3.app  App Store
+  Things3.app   App Store
   to add: brew bundle add llm oven-sh/bun/bun
   to add: brew bundle add --cask slack
 not applied
   brew "jq"
   cask "zed"
+outdated
+  brew "bat"    minor  0.26.1 → 0.27.0
+    https://github.com/sharkdp/bat/releases
+  brew "git"    patch  2.56.0 → 2.56.1
+  cask "codex"  minor  0.172.0 → 0.173.0
+    https://github.com/openai/codex/releases
+  cask "sbx"    major  0.54.1 → 1.0.0
+    https://github.com/docker/sbx-releases/releases
+  to update: brew upgrade

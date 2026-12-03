@@ -1,12 +1,15 @@
 # drift: spec
 
-Status: in progress, 2026-11-29
+Status: in progress, 2026-12-03
 
 ## Purpose
 
-Answer one question: **what exists on this machine but nowhere else?**
+Answer one question: **how has this machine drifted from where it should be?**
 
-Before switching machines, deleting a worktree, or wiping a laptop, show every piece of local work that only exists here: uncommitted edits, untracked files, unpushed commits, stashes, and branches whose upstream is gone; dotfiles that aren't in the dotfiles repo; and packages and apps that the dotfiles repo doesn't list.
+It drifts two ways:
+
+- **Local-only**: what exists on this machine but nowhere else. Before switching machines, deleting a worktree, or wiping a laptop, show every piece of local work that only exists here: uncommitted edits, untracked files, unpushed commits, stashes, and branches whose upstream is gone; dotfiles that aren't in the dotfiles repo; and packages and apps that the dotfiles repo doesn't list. Local-only work decides the exit code.
+- **Behind**: what this machine hasn't caught up with: repos behind their remote, dotfiles in the repo but not linked, Brewfile packages not installed or outdated. Shown, but doesn't change the exit code.
 
 Visibility first. No features that don't serve that question.
 
@@ -14,11 +17,11 @@ drift is built around subcommands, one per kind of check:
 
 - `drift repos` compares git repos with their remotes.
 - `drift dotfiles` compares the dotfiles repo's `home/` folder with `~`.
-- `drift software` compares the dotfiles repo's `Brewfile` with installed brew packages, and lists apps that nothing accounts for.
+- `drift software` compares the dotfiles repo's `Brewfile` with installed brew packages, lists apps that nothing accounts for, and lists Brewfile packages with a newer version.
 
 `dotfiles` and `software` replace the `dotfiles status` script in the dotfiles repo, minus its backups section and `--save`.
 
-One command acts on what a check found: `drift dotfiles adopt <path>...` moves files from `~` into the dotfiles repo and links them back, replacing the dotfiles repo's `bin/adopt` script. It's the only part of drift that changes anything.
+One command acts on what a check found: `drift dotfiles adopt <path>...` moves files from `~` into the dotfiles repo and links them back, replacing the dotfiles repo's `bin/adopt` script. It's the only part of drift that changes your files.
 
 ## Decisions so far
 
@@ -28,7 +31,7 @@ One command acts on what a check found: `drift dotfiles adopt <path>...` moves f
 | Name | `drift` |
 | Repo | its own public repo; personal use only |
 | Install | Homebrew tap `tstapleton/tap`; the formula builds from the release's source tarball |
-| Releases | every push to `main` that passes CI releases; patch bump unless `Cargo.toml` already names an untagged version |
+| Releases | every push to `main` that passes CI releases, always as a patch bump, new features included. CI would release a hand-edited untagged version as is, but we don't edit it |
 | Git access | shell out to the `git` CLI |
 | Command shape | subcommands: `repos`, `dotfiles`, `software`; actions sit under the check they fix (`drift dotfiles adopt`) |
 | Changing things | only `drift dotfiles adopt`, which moves files into the dotfiles repo and links them back, after asking. It runs no git commands; committing is up to you |
@@ -42,6 +45,7 @@ One command acts on what a check found: `drift dotfiles adopt <path>...` moves f
 | Clean worktrees | always shown |
 | Bare repo layout | worktrunk's: the bare repo is `owner/repo/.git`; worktrees, including the default branch's, live in `owner/repo/<branch>`. A bare repo directly at `owner/repo` also works |
 | Fetching | always fetch; deal with speed if it becomes a problem |
+| Outdated software | `drift software` runs `brew update` every time, lists what `brew outdated` lists from the Brewfile, and links GitHub releases pages. No release counts, so no `gh` |
 | Untracked files | list file names |
 | Ignored files | never shown (config option is in Later) |
 | Comparing two machines | non-goal |
@@ -81,10 +85,11 @@ One command acts on what a check found: `drift dotfiles adopt <path>...` moves f
 - List formulae installed on request and casks installed that the Brewfile doesn't list (not tracked), with the `brew bundle add` commands that would add them.
 - List `.app` bundles that no Brewfile cask or Brewfile `mas` entry covers and that `apps.ignore` doesn't list (not tracked). Apple's apps are skipped; App Store apps are marked.
 - List Brewfile formulae and casks that aren't installed (not applied).
+- List Brewfile formulae and casks with a newer version (outdated), with whether it's a major, minor, or patch change and a link to their release notes.
 
 ## Non-goals
 
-- Running commands that change state. drift reads; it never commits, pushes, pulls, rebases, or deletes. The one git exception is `git fetch`, which updates remote-tracking refs (see Fetching). The one file exception is `drift dotfiles adopt` (see Adopt). It never applies links from the repo, installs, or uninstalls: the dotfiles repo's `install.sh` and `brew bundle` do that.
+- Running commands that change state. drift reads; it never commits, pushes, pulls, rebases, or deletes. The one git exception is `git fetch`, which updates remote-tracking refs (see Fetching). The one brew exception is `brew update`, which refreshes brew's package index and installs nothing (see Software). The one file exception is `drift dotfiles adopt` (see Adopt). It never applies links from the repo, installs, upgrades, or uninstalls: the dotfiles repo's `install.sh`, `brew bundle`, and `brew upgrade` do that.
 - Acting as a general multi-repo command runner (mani, gita, and myrepos already do that).
 - Being a git UI or a diff viewer.
 - Comparing two machines. drift compares this machine with the remotes and the dotfiles repo, nothing else.
@@ -221,6 +226,7 @@ Formulae and casks compare by short name, so `oven-sh/bun/bun` and `bun` match.
 |---|---|
 | not tracked | leaves not in the Brewfile; installed casks not in the Brewfile; apps nothing covers |
 | not applied | Brewfile formulae and casks that aren't installed |
+| outdated | Brewfile formulae and casks that `brew outdated` lists |
 
 Apps are the `.app` bundles directly in each `app_dirs` folder (`/Applications` and `~/Applications` by default). An app is covered, in this order, when:
 
@@ -236,6 +242,13 @@ Apps are the `.app` bundles directly in each `app_dirs` folder (`/Applications` 
 An uncovered app with an App Store receipt is marked "App Store".
 
 Brew missing, a brew command failing, or a missing Brewfile is an error. A missing `apps.ignore` or app folder is empty.
+
+### Outdated
+
+1. `brew update` first, so brew's package index is current. A failure (offline) doesn't stop the check: drift adds a one-line warning with brew's reason and uses the index already on disk.
+2. `brew outdated --json=v2`: installed and latest versions. Without `--greedy`, so the list is exactly what `brew upgrade` upgrades. brew reads the real version of casks that update themselves, so those only show when they really are behind. Only Brewfile entries count, by short name. brew's revision suffix (`3.26.0_1`) and a cask's build (`4.99.0,245822`) are dropped.
+3. `brew info --json=v2 --formula <names>` and `--cask <names>`: where each one downloads from. A formula's `urls.stable.url`, a cask's `url`.
+4. When that URL is on `github.com`, the package links to `https://github.com/<owner>/<repo>/releases`. Packages that aren't on GitHub show no link, never a homepage.
 
 ## Status per worktree
 
@@ -303,14 +316,25 @@ not tracked
   brew "llm"
   cask "slack"
   Loose.app
-  Things3.app  App Store
+  Things3.app     App Store
   to add: brew bundle add llm
   to add: brew bundle add --cask slack
 not applied
   brew "jq"
+outdated
+  brew "bat"      minor  0.26.1 → 0.27.0
+    https://github.com/sharkdp/bat/releases
+  brew "git"      minor  2.55.0 → 2.56.1
+  cask "codex"    major  0.172.0 → 1.0.0
+    https://github.com/openai/codex/releases
+  cask "firefox"  patch  161.0 → 161.0.1
+  to update: brew upgrade
+brew update failed: <reason>; outdated uses brew's cached data
 ```
 
-Not tracked is yellow, not applied cyan, `clean` green.
+`drift software` adds an "outdated" list after "not applied", and `clean` means all three are empty. Notes line up across all lists. Each outdated package says which part of the version changed: the first dotted part is `major`, the second `minor`, any later one `patch` (a part only one side has counts as 0). Nothing is shown when that part isn't a number, such as a date version. For `0.x` versions, `minor` follows the position, not semver's meaning. The releases page goes on a dim line under the package, indented like files under a worktree. The `brew update` warning, when there is one, is the last line, after `clean` too.
+
+Not tracked is yellow, not applied and outdated cyan, `clean` green, the `brew update` warning red. In the outdated list, the bump and versions are bold for major, plain for minor, and dim for patch; the releases page and the `to update` hint are dim.
 
 Bare `drift` prints each check under a `[repos]`, `[dotfiles]`, `[software]` header, separated by a blank line.
 
@@ -318,7 +342,7 @@ Other formats:
 
 - `--json` for scripting, with a stable schema. Lists are not capped, `fetch_error` keeps git's full message, and each repo and worktree has a `local_only` flag.
 - Exit code: 0 when nothing is local-only, 1 when any local-only work exists, 2 on error. Lets drift run as a check before switching machines.
-- Local-only work is what only exists on this machine: a worktree that is in conflict, uncommitted, untracked, unpushed, or whose upstream is gone; a worktree whose directory is gone; a stash; or anything in a "not tracked" list. Behind, no upstream (with nothing unpushed), detached (with nothing unpushed), clean, and "not applied" are not. A failed fetch does not change the exit code; status is still read from the refs on disk.
+- Local-only work is what only exists on this machine: a worktree that is in conflict, uncommitted, untracked, unpushed, or whose upstream is gone; a worktree whose directory is gone; a stash; or anything in a "not tracked" list. Behind, no upstream (with nothing unpushed), detached (with nothing unpushed), clean, "not applied", and "outdated" are not. A failed fetch does not change the exit code; status is still read from the refs on disk.
 
 ## CLI
 
@@ -331,7 +355,7 @@ drift repos tstapleton notes       # several filters: repos matching any
 drift repos --json
 drift dotfiles                     # dotfiles repo's home/ vs ~
 drift dotfiles adopt ~/.npmrc      # move into the repo and link back
-drift software                     # Brewfile vs what's installed, plus unknown apps
+drift software                     # Brewfile vs what's installed, unknown apps, outdated packages
 drift                              # every check
 drift --help
 drift --version
@@ -349,7 +373,7 @@ Rules that apply to every subcommand, so later ones fit without changes:
 
 Bare `drift` runs every check at the same time and prints them in a fixed order. Its exit code is the highest of the checks' exit codes. With `--json`, it prints one envelope per check in an array. A check that fails prints its error to stderr; the others still print, and the exit code is 2.
 
-JSON data for `dotfiles`: `repo`, `home`, `local_only`, `not_tracked` (`path`, `kind`: `file`, `dir`, or `in_the_way`), and `not_applied` (`path`, `state`: `missing` or `wrong_link`, `target`). Paths are absolute. For `software`: `brewfile`, `local_only`, `not_tracked` (`formulae`, `casks`, `apps` with `name`, `path`, `app_store`), and `not_applied` (`formulae`, `casks`).
+JSON data for `dotfiles`: `repo`, `home`, `local_only`, `not_tracked` (`path`, `kind`: `file`, `dir`, or `in_the_way`), and `not_applied` (`path`, `state`: `missing` or `wrong_link`, `target`). Paths are absolute. For `software`: `brewfile`, `local_only`, `not_tracked` (`formulae`, `casks`, `apps` with `name`, `path`, `app_store`), `not_applied` (`formulae`, `casks`), `outdated` (`formulae`, `casks`, each with `name`, `installed`, `latest`, `bump`: `major`, `minor`, `patch`, or `null`, and `url`: the releases page or `null`), and `update_error` (brew's reason, or `null`).
 
 ## Config
 
@@ -488,6 +512,8 @@ Every push to `main` is a release. The `release` job in `ci.yml` runs after the 
 1. Read the version from `Cargo.toml`. If `v<version>` is already tagged, bump the patch number, update `Cargo.toml` and `Cargo.lock`, and commit `Release v<version>`. If it isn't tagged (a minor or major bump edited by hand), release it as is.
 2. Tag `v<version>`, push the commit and tag to `main` together, and create a GitHub release with generated notes.
 3. Point the tap's `Formula/drift.rb` at the tag's source tarball and its `sha256`, and push that to the tap.
+
+Releases are always patch bumps, even for new features or JSON changes: nobody else uses drift, so the version number only needs to grow. Don't edit the version in `Cargo.toml` by hand.
 
 The bump commit is pushed with the workflow's own token, which doesn't trigger another run. Pushing to the tap uses the `HOMEBREW_TAP_TOKEN` secret, a fine-grained token with contents write on the tap repo only.
 

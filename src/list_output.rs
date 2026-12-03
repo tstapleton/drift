@@ -1,6 +1,6 @@
 //! The text output of the `dotfiles` and `software` checks: a "not tracked"
 //! list (on this machine, not in the repo) and a "not applied" list (in the
-//! repo, not on this machine).
+//! repo, not on this machine), plus an "outdated" list for `software`.
 //!
 //! Like [`crate::output::render`], these always write ANSI color codes and
 //! leave stripping them to `anstream`.
@@ -12,16 +12,20 @@ use anstyle::Style;
 
 use crate::dotfiles::{DotfilesReport, LinkState, UntrackedKind};
 use crate::fs::tilde;
-use crate::output::{BOLD, CYAN, DIM, GREEN, YELLOW, pad, width};
+use crate::outdated::{Bump, Package};
+use crate::output::{BOLD, CYAN, DIM, GREEN, RED, YELLOW, pad, width};
 use crate::software::SoftwareReport;
 
 const INDENT: &str = "  ";
 
-/// One line of a list: the text, its color, and an optional dim note.
+/// One entry of a list: the text, its color, an optional note (dim unless
+/// set otherwise), and dim detail lines indented under it.
 struct Item {
     text: String,
     style: Style,
     note: String,
+    note_style: Style,
+    details: Vec<String>,
 }
 
 impl Item {
@@ -30,11 +34,25 @@ impl Item {
             text,
             style,
             note: String::new(),
+            note_style: DIM,
+            details: Vec::new(),
         }
     }
 
     fn note(mut self, note: String) -> Self {
         self.note = note;
+        self
+    }
+
+    /// A note that carries its own styling, not dim.
+    fn styled_note(mut self, note: String) -> Self {
+        self.note = note;
+        self.note_style = Style::new();
+        self
+    }
+
+    fn details(mut self, details: Vec<String>) -> Self {
+        self.details = details;
         self
     }
 }
@@ -83,9 +101,18 @@ pub fn render_dotfiles(report: &DotfilesReport) -> String {
     let hints = if adoptable.is_empty() {
         Vec::new()
     } else {
-        vec![format!("drift dotfiles adopt {}", adoptable.join(" "))]
+        vec![format!(
+            "to add: drift dotfiles adopt {}",
+            adoptable.join(" ")
+        )]
     };
-    render(not_tracked, not_applied, &hints)
+    render(
+        &[
+            Section::new("not tracked", not_tracked).hints(hints),
+            Section::new("not applied", not_applied),
+        ],
+        None,
+    )
 }
 
 /// `~/<path>` as one shell word, quoted after the `~/` when needed so the
@@ -104,7 +131,8 @@ fn home_word(path: &Path) -> String {
 
 /// The `software` check: untracked formulae, casks and apps, with the
 /// commands that add the brew ones to the Brewfile, then Brewfile entries
-/// that aren't installed.
+/// that aren't installed, then those with a newer version. A failed
+/// `brew update` is the last line.
 #[must_use]
 pub fn render_software(report: &SoftwareReport) -> String {
     let tracked = &report.not_tracked;
@@ -124,15 +152,61 @@ pub fn render_software(report: &SoftwareReport) -> String {
     // brew bundle add keeps the Brewfile's comments and order, unlike dump.
     let mut hints = Vec::new();
     if !tracked.formulae.is_empty() {
-        hints.push(format!("brew bundle add {}", tracked.formulae.join(" ")));
+        hints.push(format!(
+            "to add: brew bundle add {}",
+            tracked.formulae.join(" ")
+        ));
     }
     if !tracked.casks.is_empty() {
         hints.push(format!(
-            "brew bundle add --cask {}",
+            "to add: brew bundle add --cask {}",
             tracked.casks.join(" ")
         ));
     }
-    render(not_tracked, not_applied, &hints)
+
+    let outdated = &report.outdated;
+    let outdated_items = outdated_items(&outdated.formulae, &outdated.casks);
+    let update_hint = if outdated_items.is_empty() {
+        Vec::new()
+    } else {
+        vec!["to update: brew upgrade".to_owned()]
+    };
+    let warning = report
+        .update_error
+        .as_ref()
+        .map(|reason| format!("brew update failed: {reason}; outdated uses brew's cached data"));
+    render(
+        &[
+            Section::new("not tracked", not_tracked).hints(hints),
+            Section::new("not applied", not_applied),
+            Section::new("outdated", outdated_items).hints(update_hint),
+        ],
+        warning.as_deref(),
+    )
+}
+
+/// `brew "bat"  minor  0.26.1 → 0.27.0`, with the bump lined up, and the
+/// releases page under it for packages on GitHub. The bump and versions
+/// are bold for major, plain for minor, and dim for patch.
+fn outdated_items(formulae: &[Package], casks: &[Package]) -> Vec<Item> {
+    let packages = formulae
+        .iter()
+        .map(|p| (format!("brew {:?}", p.name), p))
+        .chain(casks.iter().map(|p| (format!("cask {:?}", p.name), p)));
+    packages
+        .map(|(text, p)| {
+            let style = match p.bump {
+                Some(Bump::Major) => BOLD,
+                Some(Bump::Minor) | None => Style::new(),
+                Some(Bump::Patch) => DIM,
+            };
+            let bump = pad(p.bump.map_or("", Bump::name), 5);
+            let note = format!("{style}{bump}  {} → {}{style:#}", p.installed, p.latest);
+            Item::new(text, CYAN)
+                .styled_note(note)
+                .details(p.releases_page.iter().cloned().collect())
+        })
+        .collect()
 }
 
 /// Formulae and casks as the Brewfile writes them: `brew "bat"`,
@@ -151,41 +225,73 @@ fn brewfile_items<'a>(
     formulae.chain(casks)
 }
 
-/// The two lists, each under a bold heading and left out when empty, with
-/// `hints` (commands to run) at the end of "not tracked". "clean" when both
-/// are empty.
-fn render(not_tracked: Vec<Item>, not_applied: Vec<Item>, hints: &[String]) -> String {
-    if not_tracked.is_empty() && not_applied.is_empty() {
-        return format!("{GREEN}clean{GREEN:#}\n");
+/// A list under a heading, with `hints` (commands to run) at its end.
+struct Section {
+    heading: &'static str,
+    items: Vec<Item>,
+    hints: Vec<String>,
+}
+
+impl Section {
+    fn new(heading: &'static str, items: Vec<Item>) -> Self {
+        Self {
+            heading,
+            items,
+            hints: Vec::new(),
+        }
     }
-    let text_width = not_tracked
+
+    fn hints(mut self, hints: Vec<String>) -> Self {
+        self.hints = hints;
+        self
+    }
+}
+
+/// Each list under a bold heading, left out when empty, or "clean" when
+/// all are. `warning`, when given, is the last line.
+fn render(sections: &[Section], warning: Option<&str>) -> String {
+    let mut out = String::new();
+    // Writing to a String can't fail.
+    if sections.iter().all(|section| section.items.is_empty()) {
+        let _ = writeln!(out, "{GREEN}clean{GREEN:#}");
+    }
+    let text_width = sections
         .iter()
-        .chain(&not_applied)
+        .flat_map(|section| &section.items)
         .filter(|item| !item.note.is_empty())
         .map(|item| width(&item.text))
         .max()
         .unwrap_or(0);
 
-    let mut out = String::new();
-    for (heading, items) in [("not tracked", not_tracked), ("not applied", not_applied)] {
-        if items.is_empty() {
-            continue;
-        }
-        // Writing to a String can't fail.
-        let _ = writeln!(out, "{BOLD}{heading}{BOLD:#}");
-        for Item { text, style, note } in &items {
+    for section in sections.iter().filter(|section| !section.items.is_empty()) {
+        let _ = writeln!(out, "{BOLD}{}{BOLD:#}", section.heading);
+        for Item {
+            text,
+            style,
+            note,
+            note_style,
+            details,
+        } in &section.items
+        {
             let _ = if note.is_empty() {
                 writeln!(out, "{INDENT}{style}{text}{style:#}")
             } else {
                 let gap = pad("", text_width.saturating_sub(width(text)) + 2);
-                writeln!(out, "{INDENT}{style}{text}{style:#}{gap}{DIM}{note}{DIM:#}")
+                writeln!(
+                    out,
+                    "{INDENT}{style}{text}{style:#}{gap}{note_style}{note}{note_style:#}"
+                )
             };
-        }
-        if heading == "not tracked" {
-            for hint in hints {
-                let _ = writeln!(out, "{INDENT}{DIM}to add: {hint}{DIM:#}");
+            for detail in details {
+                let _ = writeln!(out, "{INDENT}{INDENT}{DIM}{detail}{DIM:#}");
             }
         }
+        for hint in &section.hints {
+            let _ = writeln!(out, "{INDENT}{DIM}{hint}{DIM:#}");
+        }
+    }
+    if let Some(warning) = warning {
+        let _ = writeln!(out, "{RED}{warning}{RED:#}");
     }
     out
 }
@@ -195,6 +301,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::outdated::Outdated;
     use crate::software::{NotApplied, NotTracked};
     use crate::test_support::{dotfiles, software};
 
@@ -219,18 +326,27 @@ mod tests {
         report.not_applied.clear();
         assert_eq!(render_dotfiles(&report), "\u{1b}[32mclean\u{1b}[0m\n");
 
-        let report = SoftwareReport {
+        let mut report = SoftwareReport {
             brewfile: PathBuf::new(),
             not_tracked: NotTracked::default(),
             not_applied: NotApplied::default(),
+            outdated: Outdated::default(),
+            update_error: None,
         };
         assert_eq!(plain(&render_software(&report)), "clean\n");
+
+        report.update_error = Some("offline".into());
+        assert_eq!(
+            plain(&render_software(&report)),
+            "clean\nbrew update failed: offline; outdated uses brew's cached data\n"
+        );
     }
 
     #[test]
     fn only_the_list_with_items_is_shown() {
         let mut report = software();
         report.not_tracked = NotTracked::default();
+        report.outdated = Outdated::default();
         assert_eq!(
             plain(&render_software(&report)),
             "not applied\n  brew \"jq\"\n  cask \"zed\"\n"
@@ -260,6 +376,35 @@ mod tests {
         assert!(text.contains("\u{1b}[33m~/.aws/"), "{text:?}");
         assert!(text.contains("\u{1b}[36m~/.vimrc"), "{text:?}");
         assert!(text.contains("\u{1b}[1mnot tracked"), "{text:?}");
+    }
+
+    #[test]
+    fn outdated_bumps_and_versions_are_bold_plain_or_dim() {
+        let text = render_software(&software());
+        let line = |name: &str| {
+            text.lines()
+                .find(|line| line.contains(name))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        // sbx: major, bold.
+        assert!(
+            line("\"sbx\"").contains("\u{1b}[1mmajor  0.54.1 → 1.0.0\u{1b}[0m"),
+            "{text:?}"
+        );
+        // git: patch, dim.
+        assert!(
+            line("\"git\"").contains("\u{1b}[2mpatch  2.56.0 → 2.56.1\u{1b}[0m"),
+            "{text:?}"
+        );
+        // bat: minor, plain.
+        let bat = line("\"bat\"");
+        assert!(bat.ends_with("minor  0.26.1 → 0.27.0"), "{bat:?}");
+        // The link under it is dim.
+        assert!(
+            text.contains("\u{1b}[2mhttps://github.com/sharkdp/bat/releases"),
+            "{text:?}"
+        );
     }
 
     #[test]
